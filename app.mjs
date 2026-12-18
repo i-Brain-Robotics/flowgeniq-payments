@@ -14,6 +14,15 @@ const json=raw=>{try{const d=JSON.parse(raw);if(!d||typeof d!=='object'||Array.i
 export function createApp(env,catalog,options={}){
  const cfg=configuration(env,catalog),store=options.store||createStore(env),providers=options.providers||createProviders(cfg,catalog,options.fetcher),buckets=new Map();
  if(!cfg.baseUrl)throw new Error('Valid PUBLIC_BASE_URL or RENDER_EXTERNAL_URL required');
+ // Keep the Phonio extension lazy. The standard shop starts and runs without it.
+ let ph, phBusy=0;
+ const phonio = async () => {
+   if(catalog.id!=='flowgeniq' || !cfg.providers.includes('paypal') ||
+      cfg.baseUrl!=='https://flowgeniq-payments.onrender.com')
+     throw new CheckoutError(503,'PayPal connection unavailable.');
+   if(!ph)ph=(await import('./phonio.mjs')).createPhonio(env,'flowgeniq',options.fetcher);
+   return ph;
+ };
  const cookieName=cfg.baseUrl.startsWith('https:')?'__Host-payments':'payments';
  const rate=req=>{const ip=env.RENDER==='true'?req.headers['x-forwarded-for']?.split(',').at(-1)?.trim():req.socket.remoteAddress;const now=Date.now();for(const[k,v]of buckets)if(v.until<now)buckets.delete(k);const k=ip||'unknown';if(buckets.size>=10000&&!buckets.has(k))throw new CheckoutError(429,'Please try again later.');const v=buckets.get(k)||{n:0,until:now+60000};buckets.set(k,v);if(++v.n>25)throw new CheckoutError(429,'Please try again in a minute.');};
  const sameOrigin=req=>{if(req.headers.origin!==cfg.baseUrl)throw new CheckoutError(403,'Open checkout from the payment page.');};
@@ -23,6 +32,15 @@ export function createApp(env,catalog,options={}){
  async function handle(req,res){let isHtml=false,verificationRequest=false;try{
   const url=new URL(req.url,cfg.baseUrl),path=url.pathname;
   isHtml=req.method==='GET'&&!['/api/shop','/healthz','/readyz'].includes(path)||path==='/payments/create';
+  if(req.method==='POST'&&path==='/api/phonio/paypal'){
+   isHtml=false;
+   if(!req.headers.authorization||req.headers.origin||req.headers['transfer-encoding']||
+      Number(req.headers['content-length']||0)!==0)throw new CheckoutError(403,'Server grant required.');
+   if(phBusy>=4)throw new CheckoutError(429,'Try again shortly.');
+   phBusy++;
+   try{send(res,200,await (await phonio()).run(req.headers.authorization));}finally{phBusy--;}
+   return;
+  }
   if(req.method==='GET'&&path==='/healthz'){send(res,200,{status:'ok',service:catalog.id+'-payments',paymentMode:cfg.mode});return;}
   if(req.method==='GET'&&path==='/readyz'){await store.ready();send(res,200,{status:'ok'});return;}
   if(req.method==='GET'&&path==='/api/shop'){send(res,200,{product:catalog.id,currency:catalog.currency,paymentMode:cfg.mode,ready:cfg.ready,providers:cfg.ready?cfg.providers:[],verification:{ready:cfg.verificationReady,checks:cfg.verificationChecks,providers:cfg.verificationReady?cfg.providers.filter(p=>['stripe','paypal'].includes(p)):[]},items:catalog.items.filter(p=>!p.testOnly||cfg.verificationReady&&p.allowedProviders.some(v=>cfg.providers.includes(v))),delivery:catalog.delivery,policies:catalog.policies,countries:catalog.countries,readiness:{shopEnabled:env.SHOP_ENABLED==='true',catalogApproved:env.CATALOG_APPROVED==='true',policiesReady:cfg.policiesReady,fulfillmentReady:cfg.fulfillmentReady}});return;}
@@ -69,7 +87,16 @@ export function createApp(env,catalog,options={}){
   if(req.method==='POST'&&path==='/payments/webhooks/paypal'){
    const event=json(await body(req,262144));if(!await providers.verifyPayPal(req.headers,event))throw new CheckoutError(400,'Invalid webhook signature.');
    if(event.event_type?.startsWith('BILLING.SUBSCRIPTION.')||event.event_type?.startsWith('PAYMENT.SALE.')||['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED','PAYMENT.CAPTURE.PENDING','PAYMENT.CAPTURE.DENIED','PAYMENT.CAPTURE.REFUNDED','PAYMENT.CAPTURE.REVERSED'].includes(event.event_type)){
-    const ref=await providers.paypalReference(event);if(ref){try{readReference(ref,cfg.signingSecret);}catch{send(res,200,{received:true});return;}if(typeof event.id!=='string'||event.id.length>200)throw new CheckoutError(400,'Invalid event.');const o=await getOrder(ref);if(o.provider!=='paypal')throw new CheckoutError(409,'Payment mismatch.');const r=await status(o,event.event_type==='CHECKOUT.ORDER.APPROVED');await store.event('paypal',event.id,o.id,r.status);}
+    const ref=await providers.paypalReference(event);
+    // No additional calls on the normal checkout path. Even after sales pause,
+    // keep processing verified Phonio refunds while merchant routing is present.
+    if(env.PHONIO_PAYPAL_MERCHANT_ID && (ref?.startsWith('phonio:') ||
+      (!ref && event.event_type==='PAYMENT.CAPTURE.REFUNDED' &&
+        (event.resource?.invoice_id?.startsWith('PH-')||event.resource?.custom_id?.startsWith('phonio:'))))){
+      await (await phonio()).notify(event);
+      send(res,200,{received:true});return;
+    }
+    if(ref){try{readReference(ref,cfg.signingSecret);}catch{send(res,200,{received:true});return;}if(typeof event.id!=='string'||event.id.length>200)throw new CheckoutError(400,'Invalid event.');const o=await getOrder(ref);if(o.provider!=='paypal')throw new CheckoutError(409,'Payment mismatch.');const r=await status(o,event.event_type==='CHECKOUT.ORDER.APPROVED');await store.event('paypal',event.id,o.id,r.status);}
    }send(res,200,{received:true});return;
   }
   send(res,404,{error:'Not found'});
