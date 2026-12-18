@@ -7,6 +7,7 @@ const API = {sandbox:'https://api-m.sandbox.paypal.com',live:'https://api-m.payp
 const EVENTS = ['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED','PAYMENT.CAPTURE.REFUNDED','PAYMENT.CAPTURE.REVERSED'];
 const valid = (test) => { if (!test) throw Error('Payment verification failed'); };
 const id = v => typeof v === 'string' && /^[A-Z0-9]{8,40}$/.test(v);
+const vaulted = x=>typeof x==='string' && /^[A-Za-z0-9_-]{5,128}$/.test(x);
 const reference = v => typeof v === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-5[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
 const requestId = (ref,action) => createHash('sha256').update('phonio:'+ref+':'+action).digest('hex').slice(0,36);
 function cents(amount){
@@ -72,20 +73,30 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
       g.iss==='https://phonio.onrender.com' && g.exp*1000>Date.now());
     if(g.action==='verify')return verify();
     valid(reference(g.ref) && Number.isInteger(g.minutes) && g.minutes>=1 && g.minutes<=10000
-      && g.currency==='USD' && g.cents===31*g.minutes && id(merchant));
+      && g.currency==='USD' && Number.isSafeInteger(g.cents) && g.cents>=1000 && g.cents<=310000
+      && Math.floor(g.cents/31)===g.minutes && id(merchant));
     const receipt = {mode,service,ref:g.ref,currency:'USD',cents:g.cents};
-    if(g.action==='create'){
+    if(g.action==='create'||g.action==='renew'){
+      const renew=g.action==='renew';
+      valid(!renew || (g.consent===true && vaulted(g.vault) && ['monthly','refill'].includes(g.reason)));
+      valid(!g.qa || (!renew && !g.save && g.cents===1000));
+      valid(!g.save || (!renew && g.consent===true));
+      const attributes=g.save?{attributes:{vault:{store_in_vault:'ON_SUCCESS',usage_type:'MERCHANT',customer_type:'CONSUMER'}}}:{};
       valid(checkout && (await verify()).webhook);
       const back='https://phonio.onrender.com/dashboard/billing?checkout=';
       const order=await api('/v2/checkout/orders',{
         intent:'CAPTURE',
         purchase_units:[{custom_id:'phonio:'+g.ref,invoice_id:'PH-'+g.ref,
-          description:'Phonio prepaid voice · '+g.minutes+' minutes',payee:{merchant_id:merchant},
+          description:g.qa?'Phonio checkout test · full refund':'Phonio prepaid US voice · $0.31 per minute',payee:{merchant_id:merchant},
           amount:{currency_code:'USD',value:(g.cents/100).toFixed(2)}}],
-        payment_source:{paypal:{experience_context:{brand_name:'Phonio',user_action:'PAY_NOW',
+        payment_source:{paypal:renew?{vault_id:g.vault}:{...attributes,experience_context:{brand_name:'Phonio',user_action:'PAY_NOW',
           shipping_preference:'NO_SHIPPING',return_url:back+'paypal&reference='+g.ref,
           cancel_url:back+'cancelled'}}}
       },requestId(g.ref,'create'));
+      if(renew){
+        valid(id(order.id) && ['COMPLETED','APPROVED','PENDING','PAYER_ACTION_REQUIRED','CREATED'].includes(order.status));
+        return {...receipt,remote:order.id};
+      }
       valid(id(order.id) && ['CREATED','PAYER_ACTION_REQUIRED'].includes(order.status));
       if(order.purchase_units)inspectOrder(order,g);
       const href=order.links?.find(l=>['approve','payer-action'].includes(l.rel))?.href;
@@ -95,7 +106,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
         && u.searchParams.get('token')===order.id);
       return {...receipt,remote:order.id,url:u.origin+'/checkoutnow?token='+order.id};
     }
-    valid(id(g.remote) && ['status','capture'].includes(g.action));
+    valid(id(g.remote) && ['status','capture','refund-test'].includes(g.action));
     const route='/v2/checkout/orders/'+g.remote;
     let order=await api(route);
     let unit=inspectOrder(order,g);
@@ -109,6 +120,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
       valid(unit.payee?.merchant_id===merchant);
     }
     receipt.remote=order.id;
+    if(g.action==='refund-test')valid(g.qa===true && g.cents===1000 && id(g.capture));
     if(order.status!=='COMPLETED')return {...receipt,status:order.status==='APPROVED'?'approved':'unpaid'};
     const captures=unit.payments?.captures;
     valid(captures?.length===1 && id(captures[0].id) && cents(captures[0].amount)===g.cents);
@@ -118,6 +130,14 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
       && (!cap.payee || cap.payee.merchant_id===merchant));
     if(cap.status==='PENDING')return {...receipt,status:'pending'};
     valid(['COMPLETED','REFUNDED','PARTIALLY_REFUNDED','REVERSED'].includes(cap.status));
+    if(g.action==='refund-test'){
+      valid(g.capture===cap.id);
+      if(cap.status==='COMPLETED'){
+        const refund=await api('/v2/payments/captures/'+cap.id+'/refund',{},requestId(g.ref,'refund'));
+        valid(id(refund.id) && ['COMPLETED','PENDING'].includes(refund.status) && cents(refund.amount)===g.cents);
+        return {...receipt,status:'refund-submitted',capture:cap.id};
+      }
+    }
     let refunded=0;
     const seen=new Set();
     for(const refund of unit.payments.refunds||[]){
@@ -133,7 +153,9 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
       refunded=g.cents;
     }
     valid(refunded<=g.cents && (cap.status!=='PARTIALLY_REFUNDED'||refunded>0));
-    return {...receipt,status:'paid',capture:cap.id,final:true,refunded};
+    const vault=order.payment_source?.paypal?.attributes?.vault;
+    const saved=g.save===true && !refunded && vault?.status==='VAULTED' && vaulted(vault.id);
+    return {...receipt,status:'paid',capture:cap.id,final:true,refunded,...(saved?{vault:vault.id}:{})};
   }
 
   // Call after PayPal has verified the original webhook. Phonio fetches the order afresh.

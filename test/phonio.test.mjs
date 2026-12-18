@@ -41,6 +41,10 @@ function make(service='flowgeniq',checkout=true){
       return ok({id:orderID,status:'PAYER_ACTION_REQUIRED',links:[{rel:'payer-action',href:state.approval}]});
     }
     if(path.endsWith('/'+orderID))return ok(state.order);
+    if(path.endsWith('/refund')){
+      assert.deepEqual(JSON.parse(options.body),{});
+      return ok({id:'REFUNDTEST100',status:'COMPLETED',amount:state.cap.amount});
+    }
     if(path.endsWith('/capture')){
       state.order.status='COMPLETED';
       if(state.dropResponse)throw Error('simulated response timeout');
@@ -119,4 +123,47 @@ test('invalid notification signatures and unrelated products never trigger Phoni
   f.order.purchase_units[0].custom_id='unrelated';
   assert.equal(await f.adapter.webhook(headers,event),false);
   assert.equal(f.notifications.length,1);
+});
+
+test('exact $10 minimum, invalid totals and dollar precision',async()=>{
+  const f=make();
+  for(const cents of [999,999.99,310001]){
+    Object.assign(f.grant,{minutes:Math.floor(cents/31),cents});
+    await assert.rejects(f.run('create'));
+  }
+  Object.assign(f.grant,{minutes:32,cents:1000});
+  await f.run('create');
+  assert.equal(f.orderRequest.purchase_units[0].amount.value,'10.00');
+  assert.equal(f.orderRequest.payment_source.paypal.attributes,undefined);
+});
+test('bound, one-time QA refund does not authorize any other refund',async()=>{
+  const f=make();
+  f.order.status='COMPLETED';
+  Object.assign(f.grant,{qa:true,capture:captureID});
+  await assert.rejects(f.run('refund-test'));
+  Object.assign(f.grant,{cents:1000,minutes:32});
+  const usd={currency_code:'USD',value:'10.00'};
+  f.cap.amount=usd;f.order.purchase_units[0].amount=usd;
+  f.order.purchase_units[0].payments.captures[0].amount=usd;
+  f.grant.capture='ALTERNATE100';
+  await assert.rejects(f.run('refund-test'));
+  f.grant.capture=captureID;
+  f.grant.qa=false;await assert.rejects(f.run('refund-test'));
+  f.grant.qa=true;
+  assert.equal((await f.run('refund-test')).status,'refund-submitted');
+  assert.equal(f.paths.filter(p=>p.endsWith('/refund')).length,1)
+});
+test('saving and reusing PayPal each require consent',async()=>{
+  const f=make();
+  f.grant.save=true;
+  await assert.rejects(f.run('create'));
+  f.grant.consent=true;
+  await f.run('create');
+  assert.equal(f.orderRequest.payment_source.paypal.attributes.vault.store_in_vault,'ON_SUCCESS');
+  f.grant.save=false;
+  await assert.rejects(f.run('renew'));
+  Object.assign(f.grant,{vault:'fixture-id',reason:'refill',consent:true});
+  await f.run('renew');
+  assert.deepEqual(f.orderRequest.payment_source.paypal,{vault_id:'fixture-id'});
+  f.grant.consent=false;await assert.rejects(f.run('renew'));
 });
