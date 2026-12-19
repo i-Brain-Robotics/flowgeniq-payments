@@ -1,6 +1,7 @@
 // Deploy in MD's payments workspace. Never transfer PayPal credentials to the voice app.
 import {createHash} from 'node:crypto';
 
+const RATE_CENTS = 18;
 const PHONIO = 'https://phonio.onrender.com/api/v1/billing/paypal';
 const ROOT = {dedicated:'https://phonio-payments.onrender.com',flowgeniq:'https://flowgeniq-payments.onrender.com'};
 const API = {sandbox:'https://api-m.sandbox.paypal.com',live:'https://api-m.paypal.com'};
@@ -72,9 +73,9 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
     valid(g.service===service && g.mode===mode && g.aud==='phonio-paypal-v1' &&
       g.iss==='https://phonio.onrender.com' && g.exp*1000>Date.now());
     if(g.action==='verify')return verify();
-    valid(reference(g.ref) && Number.isInteger(g.minutes) && g.minutes>=1 && g.minutes<=10000
+    valid(reference(g.ref) && Number.isInteger(g.minutes) && g.minutes>=1 && g.minutes<=Math.floor(310000/RATE_CENTS)
       && g.currency==='USD' && Number.isSafeInteger(g.cents) && g.cents>=1000 && g.cents<=310000
-      && Math.floor(g.cents/31)===g.minutes && id(merchant));
+      && Math.floor(g.cents/RATE_CENTS)===g.minutes && id(merchant));
     const receipt = {mode,service,ref:g.ref,currency:'USD',cents:g.cents};
     if(g.action==='create'||g.action==='renew'){
       const renew=g.action==='renew';
@@ -87,7 +88,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
       const order=await api('/v2/checkout/orders',{
         intent:'CAPTURE',
         purchase_units:[{custom_id:'phonio:'+g.ref,invoice_id:'PH-'+g.ref,
-          description:g.qa?'Phonio checkout test · full refund':'Phonio prepaid US voice · $0.31 per minute',payee:{merchant_id:merchant},
+          description:g.qa?'Phonio checkout test · full refund':`Phonio prepaid US voice · $${(RATE_CENTS/100).toFixed(2)} per minute`,payee:{merchant_id:merchant},
           amount:{currency_code:'USD',value:(g.cents/100).toFixed(2)}}],
         payment_source:{paypal:renew?{vault_id:g.vault}:{...attributes,experience_context:{brand_name:'Phonio',user_action:'PAY_NOW',
           shipping_preference:'NO_SHIPPING',return_url:back+'paypal&reference='+g.ref,

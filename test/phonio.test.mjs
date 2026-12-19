@@ -6,13 +6,13 @@ const client='Bearer '+('x'.repeat(78));
 const hook='WH-TEST-SUBSCRIPTION';
 const captureID='TESTCAPTURE1000', orderID='TESTPAYPAL10001', merchant='TESTMERCHANT1';
 const ref='f935a712-3976-59fb-8afe-c3e2f49dcc42';
-const amount={currency_code:'USD',value:'31.00'};
+const amount={currency_code:'USD',value:'18.00'};
 const events=['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED','PAYMENT.CAPTURE.REFUNDED','PAYMENT.CAPTURE.REVERSED'];
 function make(service='flowgeniq',checkout=true){
   const env={PAYPAL_MODE:'sandbox',PAYPAL_CLIENT_ID:'fixture-client',PAYPAL_CLIENT_SECRET:'fixture-secret',
     PAYPAL_WEBHOOK_ID:hook,...checkout?{PHONIO_PAYPAL_MERCHANT_ID:merchant,PHONIO_PAYPAL_CHECKOUT:'sandbox'}:{}};
   const state={paths:[], grant:{action:'verify',iss:issuer,aud:'phonio-paypal-v1',mode:'sandbox',
-    service,exp:Date.now()/1000+30,minutes:100,cents:3100,currency:'USD',ref,remote:orderID},
+    service,exp:Date.now()/1000+30,minutes:100,cents:1800,currency:'USD',ref,remote:orderID},
     order:{id:orderID,intent:'CAPTURE',status:'APPROVED',purchase_units:[{
       payee:{merchant_id:merchant},amount,invoice_id:'PH-'+ref,custom_id:'phonio:'+ref,
       payments:{captures:[{id:captureID,amount}]}}]},
@@ -83,11 +83,12 @@ test('one-time prepaid checkout pins the USD amount, reference, destination, and
   const c=await f.run('create');
   assert(rid);assert.equal(f.requestID,rid);assert.equal(c.url,f.approval);
   const [u]=f.orderRequest.purchase_units;
+  assert.match(u.description,/0[.]18 per minute/);
   assert.deepEqual(u.amount,amount);assert.equal(u.payee.merchant_id,merchant);
   assert.equal(u.custom_id,'phonio:'+ref);assert.equal(f.orderRequest.intent,'CAPTURE');
   assert.equal(f.orderRequest.payment_source.paypal.experience_context.shipping_preference,'NO_SHIPPING');
   f.grant.cents=500;await assert.rejects(f.run('create'));
-  f.grant.cents=3100;f.approval=f.approval.replace('paypal.com','paypal.example');await assert.rejects(f.run('create'));
+  f.grant.cents=1800;f.approval=f.approval.replace('paypal.com','paypal.example');await assert.rejects(f.run('create'));
 });
 test('reading approval cannot capture, retries credit one settled payment even after timeout',async()=>{
   const f=make();f.dropResponse=true;
@@ -110,7 +111,7 @@ test('refund and independently verified reversal',async()=>{
   assert.equal((await f.run('status')).refunded,310);
   f.grant.event='WH-REVERSED-001';f.reversal={id:f.grant.event,event_type:'PAYMENT.CAPTURE.REVERSED',resource:{id:'OTHER'}};
   await assert.rejects(f.run('status'));
-  f.reversal.resource.id=captureID;assert.equal((await f.run('status')).refunded,3100);
+  f.reversal.resource.id=captureID;assert.equal((await f.run('status')).refunded,1800);
 });
 test('invalid notification signatures and unrelated products never trigger Phonio',async()=>{
   const f=make();
@@ -128,10 +129,10 @@ test('invalid notification signatures and unrelated products never trigger Phoni
 test('exact $10 minimum, invalid totals and dollar precision',async()=>{
   const f=make();
   for(const cents of [999,999.99,310001]){
-    Object.assign(f.grant,{minutes:Math.floor(cents/31),cents});
+    Object.assign(f.grant,{minutes:Math.floor(cents/18),cents});
     await assert.rejects(f.run('create'));
   }
-  Object.assign(f.grant,{minutes:32,cents:1000});
+  Object.assign(f.grant,{minutes:55,cents:1000});
   await f.run('create');
   assert.equal(f.orderRequest.purchase_units[0].amount.value,'10.00');
   assert.equal(f.orderRequest.payment_source.paypal.attributes,undefined);
@@ -141,7 +142,7 @@ test('bound, one-time QA refund does not authorize any other refund',async()=>{
   f.order.status='COMPLETED';
   Object.assign(f.grant,{qa:true,capture:captureID});
   await assert.rejects(f.run('refund-test'));
-  Object.assign(f.grant,{cents:1000,minutes:32});
+  Object.assign(f.grant,{cents:1000,minutes:55});
   const usd={currency_code:'USD',value:'10.00'};
   f.cap.amount=usd;f.order.purchase_units[0].amount=usd;
   f.order.purchase_units[0].payments.captures[0].amount=usd;
