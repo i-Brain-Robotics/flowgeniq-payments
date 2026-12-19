@@ -168,3 +168,18 @@ test('saving and reusing PayPal each require consent',async()=>{
   assert.deepEqual(f.orderRequest.payment_source.paypal,{vault_id:'fixture-id'});
   f.grant.consent=false;await assert.rejects(f.run('renew'));
 });
+
+test('guest checkout is one-time, never requests vaulting and does not affect ordinary orders',async()=>{
+  const f=make();
+  await f.run('create');
+  assert.equal(f.orderRequest.payment_source.paypal.experience_context.landing_page,undefined);
+  f.grant.guest=true;
+  await f.run('create');
+  const wallet=f.orderRequest.payment_source.paypal;
+  assert.equal(wallet.experience_context.landing_page,'GUEST_CHECKOUT');
+  assert.equal(wallet.attributes,undefined);
+  Object.assign(f.grant,{save:true,consent:true});
+  await assert.rejects(f.run('create'));
+  Object.assign(f.grant,{save:false,vault:'fixture-id',reason:'monthly'});
+  await assert.rejects(f.run('renew'));
+});

@@ -82,6 +82,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
       valid(!renew || (g.consent===true && vaulted(g.vault) && ['monthly','refill'].includes(g.reason)));
       valid(!g.qa || (!renew && !g.save && g.cents===1000));
       valid(!g.save || (!renew && g.consent===true));
+      valid(!g.guest || (g.guest===true && !renew && !g.save));
       const attributes=g.save?{attributes:{vault:{store_in_vault:'ON_SUCCESS',usage_type:'MERCHANT',customer_type:'CONSUMER'}}}:{};
       valid(checkout && (await verify()).webhook);
       const back='https://phonio.onrender.com/dashboard/billing?checkout=';
@@ -91,6 +92,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
           description:g.qa?'Phonio checkout test · full refund':`Phonio prepaid US voice · $${(RATE_CENTS/100).toFixed(2)} per minute`,payee:{merchant_id:merchant},
           amount:{currency_code:'USD',value:(g.cents/100).toFixed(2)}}],
         payment_source:{paypal:renew?{vault_id:g.vault}:{...attributes,experience_context:{brand_name:'Phonio',user_action:'PAY_NOW',
+          ...(g.guest===true?{landing_page:'GUEST_CHECKOUT'}:{}),
           shipping_preference:'NO_SHIPPING',return_url:back+'paypal&reference='+g.ref,
           cancel_url:back+'cancelled'}}}
       },requestId(g.ref,'create'));
