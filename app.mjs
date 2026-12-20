@@ -32,6 +32,17 @@ export function createApp(env,catalog,options={}){
  async function handle(req,res){let isHtml=false,verificationRequest=false;try{
   const url=new URL(req.url,cfg.baseUrl),path=url.pathname;
   isHtml=req.method==='GET'&&!['/api/shop','/healthz','/readyz'].includes(path)||path==='/payments/create';
+  if(req.method==='POST'&&path==='/api/frameiq/paypal'){
+   isHtml=false;
+   if(catalog.id!=='flowgeniq'||req.headers.origin||req.headers.cookie||!env.FRAMEIQ_BILLING_TOKEN)
+     throw new CheckoutError(403,'Payment service not enabled.');
+   rate(req);
+   const module=await import('./frameiq.mjs');
+   module.authorize(env,req.headers.authorization);
+   const message=json(await body(req,548000));
+   send(res,200,await module.frameiq(env,cfg,req.headers.authorization,message,options.fetcher));
+   return;
+  }
   if(req.method==='POST'&&path==='/api/phonio/paypal'){
    isHtml=false;
    if(!req.headers.authorization||req.headers.origin||req.headers['transfer-encoding']||
@@ -103,4 +114,3 @@ export function createApp(env,catalog,options={}){
  }catch(e){const status=e instanceof CheckoutError?e.status:503,message=(e instanceof CheckoutError?e.message:'Payment service temporarily unavailable.')+(verificationRequest&&Number.isInteger(e.providerStatus)?' Provider response: HTTP '+e.providerStatus+(e.providerCode?' ('+e.providerCode+')':'')+'.':'');if(status>=500)console.error(JSON.stringify({event:'payment_error',status,code:e.code||'service_unavailable'}));send(res,status,isHtml?page(catalog,cfg,'Payment service',`<section class="card"><h1>${status>=500?'Checkout unavailable':'Please review your order'}</h1><p>${message}</p></section>`):{error:message},isHtml);}}
  return {handle,close:()=>store.close()};
 }
-
