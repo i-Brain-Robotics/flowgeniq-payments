@@ -2,15 +2,22 @@
 import {createHash} from 'node:crypto';
 
 const RATE_CENTS = 18;
+const allowances = new Map([['starter',50],['growth',150],['pro',250]]);
 const fees = new Map([['starter',4900],['growth',7900],['pro',9900]]);
 const usd = n => ({currency_code:'USD',value:(n/100).toFixed(2)});
 const planName = plan => plan[0].toUpperCase()+plan.slice(1);
 function purchaseDetails(g){
   const amount=usd(g.cents);
+  if(g.topup===true)return {amount,description:`Phonio additional US voice · ${g.minutes} minutes for the current month`};
   if(!g.subscription)return {amount,description:g.qa?'Phonio checkout test · full refund':
     `Phonio prepaid US voice · $${(RATE_CENTS/100).toFixed(2)} per minute`};
   const plan=planName(g.plan);
   const item=(sku,name,cost)=>({sku,name,quantity:'1',category:'DIGITAL_GOODS',unit_amount:usd(cost)});
+  if(g.bundle===true){
+    const name=`Phonio ${plan} · one month including ${allowances.get(g.plan)} US voice minutes`;
+    return {description:name, amount:{...amount,breakdown:{item_total:amount}},
+      items:[item('phonio-bundle-'+g.plan,name,g.cents)]};
+  }
   return {
     description:`Phonio ${plan} monthly fee $${usd(g.fee_cents).value} + US voice $${usd(g.voice_cents).value} at $${usd(RATE_CENTS).value}/min`,
     amount:{...amount,breakdown:{item_total:amount}},
@@ -47,8 +54,8 @@ function inspectOrder(order, grant) {
     && unit.invoice_id==='PH-'+grant.ref && cents(unit.amount)===grant.cents);
   // An order started on the previous release may have no item array.
   // For itemized orders, reject an altered split even when the total still matches.
-  if(grant.subscription && unit.items!==undefined){
-    valid(Array.isArray(unit.items) && unit.items.length===2 &&
+  if(grant.bundle || (grant.subscription && unit.items!==undefined)){
+    valid(Array.isArray(unit.items) && unit.items.length===(grant.bundle ? 1 : 2) &&
       cents(unit.amount.breakdown?.item_total)===grant.cents);
     for(const expected of purchaseDetails(grant).items){
       const actual=unit.items.find(item=>item.sku===expected.sku);
@@ -92,7 +99,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
     const missing=EVENTS.filter(type=>!types.has('*')&&!types.has(type));
     const webhook=destination && missing.length===0;
     return {service,mode,authenticated:true,ready:webhook,webhook,destination,missing,
-      checkout:checkout && webhook,order_format:'phonio-monthly-items-v1'};
+      checkout:checkout && webhook,bundles:true,order_format:'phonio-monthly-items-v1'};
   }
   async function run(authorization) {
     valid(enabled && typeof authorization==='string' && /^Bearer [\w.-]{50,2000}$/.test(authorization));
@@ -102,12 +109,20 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
       g.iss==='https://phonio.onrender.com' && g.exp*1000>Date.now());
     if(g.action==='verify')return verify();
     valid(reference(g.ref) && Number.isInteger(g.minutes) && g.minutes>=1 && g.minutes<=Math.floor(310000/RATE_CENTS)
-      && g.currency==='USD' && Number.isSafeInteger(g.cents) && g.cents>=1000 && g.cents<=310000
+      && g.currency==='USD' && Number.isSafeInteger(g.cents) && g.cents>=(g.topup===true ? RATE_CENTS : 1000) && g.cents<=310000
       && Math.floor(g.cents/RATE_CENTS)===g.minutes && id(merchant));
     const receipt = {mode,service,ref:g.ref,currency:'USD',cents:g.cents};
     if(g.action==='create'||g.action==='renew'){
       const renew=g.action==='renew';
-      if(g.subscription!==undefined || g.plan!==undefined || g.fee_cents!==undefined || g.voice_cents!==undefined){
+      if(g.topup!==undefined){
+        valid(g.topup===true && !g.subscription && !g.qa && !renew && !g.save &&
+          g.minutes*RATE_CENTS===g.cents && g.bundle===undefined && g.plan===undefined &&
+          g.voice_cents===undefined && g.fee_cents===undefined);
+      }else if(g.bundle!==undefined){
+        valid(g.bundle===true && g.subscription===true && !g.qa && (!renew || g.reason==='monthly') &&
+          fees.get(g.plan)===g.cents && g.fee_cents===g.cents && g.voice_cents===0 &&
+          g.included_minutes===allowances.get(g.plan));
+      }else if(g.subscription!==undefined || g.plan!==undefined || g.fee_cents!==undefined || g.voice_cents!==undefined){
         valid(g.subscription===true && fees.get(g.plan)===g.fee_cents && !g.qa && (!renew || g.reason==='monthly') &&
           Number.isSafeInteger(g.fee_cents) && g.fee_cents>0 &&
           Number.isSafeInteger(g.voice_cents) && g.voice_cents>=1000 &&

@@ -248,3 +248,30 @@ test('a changed split with the same order total cannot be captured',async()=>{
     assert.ok(!f.paths.some(p=>p.endsWith('/capture')));
   }
 });
+
+test('fixed monthly price includes voice across one month and opt-in renewal', async()=>{
+  for(const [plan,cents,included_minutes] of [['starter',4900,50],['growth',7900,150],['pro',9900,250]]){
+    for(const action of ['create','renew']){
+      const f=make();
+      Object.assign(f.grant,{subscription:true,bundle:true,plan,cents,fee_cents:cents,voice_cents:0,
+        minutes:Math.floor(cents/18),included_minutes,consent:true,reason:'monthly',vault:'fixture-id'});
+      await f.run(action);
+      const [unit]=f.orderRequest.purchase_units;
+      assert.equal(unit.amount.value,(cents/100).toFixed(2));
+      assert.equal(unit.items.length,1);
+      assert.ok(unit.items[0].name.includes(included_minutes+' US voice minutes'));
+      assert.equal(unit.items[0].unit_amount.value,unit.amount.value);
+      f.grant.included_minutes++;
+      await assert.rejects(f.run(action));
+    }
+  }
+});
+test('one-time exact-minute add-ons cannot vault or renew', async()=>{
+  const f=make();
+  Object.assign(f.grant,{topup:true,cents:180,minutes:10});
+  await f.run('create');
+  assert.equal(f.orderRequest.purchase_units[0].amount.value,'1.80');
+  f.grant.save=true;
+  await assert.rejects(f.run('create'));
+  await assert.rejects(f.run('renew'));
+});
