@@ -2,6 +2,24 @@
 import {createHash} from 'node:crypto';
 
 const RATE_CENTS = 18;
+const fees = new Map([['starter',4900],['growth',7900],['pro',9900]]);
+const usd = n => ({currency_code:'USD',value:(n/100).toFixed(2)});
+const planName = plan => plan[0].toUpperCase()+plan.slice(1);
+function purchaseDetails(g){
+  const amount=usd(g.cents);
+  if(!g.subscription)return {amount,description:g.qa?'Phonio checkout test · full refund':
+    `Phonio prepaid US voice · $${(RATE_CENTS/100).toFixed(2)} per minute`};
+  const plan=planName(g.plan);
+  const item=(sku,name,cost)=>({sku,name,quantity:'1',category:'DIGITAL_GOODS',unit_amount:usd(cost)});
+  return {
+    description:`Phonio ${plan} monthly fee $${usd(g.fee_cents).value} + US voice $${usd(g.voice_cents).value} at $${usd(RATE_CENTS).value}/min`,
+    amount:{...amount,breakdown:{item_total:amount}},
+    items:[
+      item('phonio-monthly-'+g.plan,`Phonio ${plan} · one month of workspace access`,g.fee_cents),
+      item('phonio-us-voice',`Phonio US voice time · $${usd(RATE_CENTS).value}/minute`,g.voice_cents)
+    ]
+  };
+}
 const PHONIO = 'https://phonio.onrender.com/api/v1/billing/paypal';
 const ROOT = {dedicated:'https://phonio-payments.onrender.com',flowgeniq:'https://flowgeniq-payments.onrender.com'};
 const API = {sandbox:'https://api-m.sandbox.paypal.com',live:'https://api-m.paypal.com'};
@@ -27,6 +45,16 @@ function inspectOrder(order, grant) {
   valid(order.intent==='CAPTURE' && order.purchase_units?.length===1 && id(order.id)
     && (!grant.remote || grant.remote===order.id) && unit.custom_id==='phonio:'+grant.ref
     && unit.invoice_id==='PH-'+grant.ref && cents(unit.amount)===grant.cents);
+  // An order started on the previous release may have no item array.
+  // For itemized orders, reject an altered split even when the total still matches.
+  if(grant.subscription && unit.items!==undefined){
+    valid(Array.isArray(unit.items) && unit.items.length===2 &&
+      cents(unit.amount.breakdown?.item_total)===grant.cents);
+    for(const expected of purchaseDetails(grant).items){
+      const actual=unit.items.find(item=>item.sku===expected.sku);
+      valid(actual?.quantity==='1' && cents(actual.unit_amount)===cents(expected.unit_amount));
+    }
+  }
   return unit;
 }
 
@@ -64,7 +92,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
     const missing=EVENTS.filter(type=>!types.has('*')&&!types.has(type));
     const webhook=destination && missing.length===0;
     return {service,mode,authenticated:true,ready:webhook,webhook,destination,missing,
-      checkout:checkout && webhook};
+      checkout:checkout && webhook,order_format:'phonio-monthly-items-v1'};
   }
   async function run(authorization) {
     valid(enabled && typeof authorization==='string' && /^Bearer [\w.-]{50,2000}$/.test(authorization));
@@ -79,6 +107,12 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
     const receipt = {mode,service,ref:g.ref,currency:'USD',cents:g.cents};
     if(g.action==='create'||g.action==='renew'){
       const renew=g.action==='renew';
+      if(g.subscription!==undefined || g.plan!==undefined || g.fee_cents!==undefined || g.voice_cents!==undefined){
+        valid(g.subscription===true && fees.get(g.plan)===g.fee_cents && !g.qa && (!renew || g.reason==='monthly') &&
+          Number.isSafeInteger(g.fee_cents) && g.fee_cents>0 &&
+          Number.isSafeInteger(g.voice_cents) && g.voice_cents>=1000 &&
+          g.fee_cents + g.voice_cents === g.cents);
+      }else valid(mode==='sandbox'||g.qa===true);
       valid(!renew || (g.consent===true && vaulted(g.vault) && ['monthly','refill'].includes(g.reason)));
       valid(!g.qa || (!renew && !g.save && g.cents===1000));
       valid(!g.save || (!renew && g.consent===true));
@@ -89,8 +123,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
       const order=await api('/v2/checkout/orders',{
         intent:'CAPTURE',
         purchase_units:[{custom_id:'phonio:'+g.ref,invoice_id:'PH-'+g.ref,
-          description:g.qa?'Phonio checkout test · full refund':`Phonio prepaid US voice · $${(RATE_CENTS/100).toFixed(2)} per minute`,payee:{merchant_id:merchant},
-          amount:{currency_code:'USD',value:(g.cents/100).toFixed(2)}}],
+          ...purchaseDetails(g),payee:{merchant_id:merchant}}],
         payment_source:{paypal:renew?{vault_id:g.vault}:{...attributes,experience_context:{brand_name:'Phonio',user_action:'PAY_NOW',
           ...(g.guest===true?{landing_page:'GUEST_CHECKOUT'}:{}),
           shipping_preference:'NO_SHIPPING',return_url:back+'paypal&reference='+g.ref,

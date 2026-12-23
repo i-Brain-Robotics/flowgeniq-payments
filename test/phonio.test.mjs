@@ -62,6 +62,7 @@ function make(service='flowgeniq',checkout=true){
 test('verification uses OAuth and webhook read only, with no purchase authority',async()=>{
   const f=make('flowgeniq',false);
   const v=await f.run('verify');
+  assert.equal(v.order_format,'phonio-monthly-items-v1');
   assert.equal(v.authenticated,true);assert.equal(v.ready,true);assert.equal(v.checkout,false);
   await assert.rejects(f.run('create'));
   assert(!f.paths.some(p=>p.includes('/orders')));
@@ -182,4 +183,68 @@ test('guest checkout is one-time, never requests vaulting and does not affect or
   await assert.rejects(f.run('create'));
   Object.assign(f.grant,{save:false,vault:'fixture-id',reason:'monthly'});
   await assert.rejects(f.run('renew'));
+});
+
+test('the monthly access fee and voice allowance are separate on checkout and renewal',async()=>{
+  const f=make();
+  Object.assign(f.grant,{subscription:true,plan:'starter',fee_cents:4900,voice_cents:1000,cents:5900,minutes:327});
+  await f.run('create');
+  const [unit]=f.orderRequest.purchase_units;
+  assert.equal(unit.description,'Phonio Starter monthly fee $49.00 + US voice $10.00 at $0.18/min');
+  const total={currency_code:'USD',value:'59.00'};
+  assert.deepEqual(unit.amount,{...total,breakdown:{item_total:total}});
+  Object.assign(f.grant,{reason:'monthly',vault:'VAULT_TEST123',consent:true});
+  await f.run('renew');
+  assert.equal(f.orderRequest.purchase_units[0].description,unit.description);
+  assert.deepEqual(f.orderRequest.purchase_units[0].items,unit.items);
+  f.grant.reason='refill';
+  await assert.rejects(f.run('renew'));
+  for(const change of [{plan:'pro'},{plan:'growth'},{fee_cents:0},{fee_cents:4901},{voice_cents:999},{subscription:false},{qa:true}]){
+    const other=make();
+    Object.assign(other.grant,{subscription:true,plan:'starter',fee_cents:4900,voice_cents:1000,cents:5900,minutes:327},change);
+    await assert.rejects(other.run('create'));
+    assert.equal(other.orderRequest,undefined);
+  }
+});
+
+for(const [plan,fee] of [['starter',4900],['growth',7900],['pro',9900]]){
+  test(plan+' itemization on guest, wallet, and monthly orders at the minimum and custom amounts',async()=>{
+    for(const voice of [1000,1800,1927,310000-fee]){
+      for(const channel of ['guest','wallet','save','renew']){
+        const f=make(), cents=fee+voice;
+        Object.assign(f.grant,{subscription:true,plan,fee_cents:fee,voice_cents:voice,cents,minutes:Math.floor(cents/18)});
+        if(channel==='guest')f.grant.guest=true;
+        if(channel==='save')Object.assign(f.grant,{save:true,consent:true});
+        if(channel==='renew')Object.assign(f.grant,{reason:'monthly',vault:'TESTVAULT12',consent:true});
+        await f.run(channel==='renew'?'renew':'create');
+        const [unit]=f.orderRequest.purchase_units;
+        const money=n=>({currency_code:'USD',value:(n/100).toFixed(2)});
+        assert.deepEqual(unit.amount,{...money(cents),breakdown:{item_total:money(cents)}});
+        const [access,time]=unit.items;
+        assert.equal(unit.items.length,2);
+        assert.equal(access.sku,'phonio-monthly-'+plan);
+        assert.equal(time.sku,'phonio-us-voice');
+        assert.ok(access.name.toLowerCase().includes(plan));
+        assert.ok(time.name.includes('$0.18/minute'));
+        assert.deepEqual(access.unit_amount,money(fee));
+        assert.deepEqual(time.unit_amount,money(voice));
+        assert.ok(unit.items.every(x=>x.quantity==='1'&&x.category==='DIGITAL_GOODS'));
+        assert.equal(unit.payee.merchant_id,merchant);
+      }
+    }
+  });
+}
+
+test('a changed split with the same order total cannot be captured',async()=>{
+  for(const change of [u=>{u.items[0].unit_amount.value='48.00';u.items[1].unit_amount.value='11.00'},
+       u=>u.items[0].sku='phonio-monthly-pro',u=>u.items[0].quantity='2',
+       u=>u.items.pop(),u=>u.amount.breakdown.item_total.value='58.00']){
+    const f=make();
+    Object.assign(f.grant,{subscription:true,plan:'starter',fee_cents:4900,voice_cents:1000,cents:5900,minutes:327});
+    await f.run('create');
+    f.order.purchase_units=f.orderRequest.purchase_units;
+    change(f.order.purchase_units[0]);
+    await assert.rejects(f.run('capture'));
+    assert.ok(!f.paths.some(p=>p.endsWith('/capture')));
+  }
 });
