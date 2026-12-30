@@ -108,3 +108,35 @@ test('verified webhook is read-only, unrelated events stay isolated and bad sign
  assert.deepEqual(f.calls.map(r=>r.url),[qaVoice+'/api/v1/billing/card/notify']);
  assert.deepEqual(JSON.parse(f.calls[0].o.body),{reference:ref});
 });
+test('Phonio can use a separate mode-matched restricted key without changing the shared shop',async()=>{
+ const e={...env,PHONIO_STRIPE_SECRET_KEY:'rk_test_fixtureother'};
+ const f=fixture();f.g.action='verify';
+ const cfg=configuration(e,catalog);
+ const reader=createPhonioStripe(e,cfg,f.fetcher);
+ assert.equal((await reader.run(proof)).authenticated,true);
+ assert.equal(f.calls.at(-1).o.headers.Authorization,'Bearer '+e.PHONIO_STRIPE_SECRET_KEY);
+ assert.equal(cfg.stripeSecret,env.STRIPE_SECRET_KEY);
+ for(const v of ['','rk_live_invalidexample','sk_test_standardexample']){
+   await assert.rejects(()=>createPhonioStripe({...e,PHONIO_STRIPE_SECRET_KEY:v},cfg,f.fetcher).verify());
+ }
+ assert.equal(f.calls.length,2);
+});
+test('grant failures and provider failures are distinguishable without disclosing any provider data',async()=>{
+ for(const [n,code] of [[0,'phonio_grant_403'],[1,'phonio_stripe_403']]){
+   const f=fixture();f.g.action='verify';
+   const fetcher=async (...args)=>f.calls.length===n?new Response('sensitive fixture',{status:403}):f.fetcher(...args);
+   await assert.rejects(()=>createPhonioStripe(env,configuration(env,catalog),fetcher).run(proof),err=>
+      err.code===code&&!err.message.includes('sensitive fixture'));
+ }
+});
+test('startup only verifies an opted-in live gateway without placing orders or reading customer data',async()=>{
+ const e={...env,RENDER_EXTERNAL_URL:'https://flowgeniq-payments.onrender.com',PHONIO_STRIPE_CHECKOUT:'live',
+   PAYMENT_MODE:'live',PAYPAL_MODE:'live',STRIPE_SECRET_KEY:'rk_live_fixtureexample'};
+ const calls=[];
+ const fetcher=async(url,opts)=>{calls.push([url,opts.method]);return Response.json({object:'list',data:[]})};
+ for(const trial of [env,{...e,PHONIO_STRIPE_CHECKOUT:'off'},e]){
+   const app=createApp(trial,catalog,{store:{},fetcher});
+   await app.checkPhonioCard();
+ }
+ assert.deepEqual(calls,[['https://api.stripe.com/v1/checkout/sessions?limit=1&created%5Blt%5D=1','GET']]);
+});

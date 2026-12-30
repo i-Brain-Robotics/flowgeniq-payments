@@ -28,22 +28,33 @@ export function createPhonioStripe(env,cfg,fetcher=fetch){
   const live=cfg.mode==='live', mode=live?'live':'sandbox';
   const app=live?'https://phonio.onrender.com':qaVoice;
   const prefix=live?'cs_live_':'cs_test_';
+  // Permit a separate restricted Phonio key without changing the shared shop.
+  // If explicitly configured, never fall back to the shop key on a failure.
+  const isolated=Object.hasOwn(env,'PHONIO_STRIPE_SECRET_KEY');
+  const secret=isolated?env.PHONIO_STRIPE_SECRET_KEY:cfg.stripeSecret;
   const configured=cfg.providers.includes('stripe') && (live||cfg.mode==='test') &&
     cfg.baseUrl===(live?liveOrigin:qaOrigin) && cfg.stripeWebhookSecret &&
-    new RegExp('^(sk|rk)_'+cfg.mode+'_[a-zA-Z0-9_]{8,}$').test(cfg.stripeSecret);
+    new RegExp('^'+(isolated?'rk':'(sk|rk)')+'_'+cfg.mode+'_[a-zA-Z0-9_]{8,}$').test(secret);
   const enabled=!!configured && env.PHONIO_STRIPE_CHECKOUT===mode;
   const id=x=>typeof x==='string' && x.startsWith(prefix) && /^cs_(live|test)_[A-Za-z0-9]{10,135}$/.test(x);
   const route=app+'/api/v1/billing/card';
   async function request(url,init){
     const res=await fetcher(url,{...init,signal:AbortSignal.timeout(9500),redirect:'error'});
-    if(!res.ok && !live)console.warn("Stripe QA request",new URL(url).hostname,res.status);
+    if(!res.ok){
+      // Fixed categories only. Never include API error text, headers, IDs or request data.
+      const step=url.startsWith(route)?(url.endsWith('/grant')?'grant':'notify'):'stripe';
+      const error=new Error('Phonio payment provider unavailable');
+      const status=Number.isInteger(res.status)?res.status:0;
+      error.code='phonio_'+step+'_'+status;
+      throw error;
+    }
     check(res.ok);return res.json();
   }
   async function stripe(path,body,key){
     check(configured);
     return request('https://api.stripe.com/v1/'+path,{
       method:body?'POST':'GET',
-      headers:{'Authorization':'Bearer '+cfg.stripeSecret,'Stripe-Version':'2025-02-24.acacia',
+      headers:{'Authorization':'Bearer '+secret,'Stripe-Version':'2025-02-24.acacia',
         ...(body?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':'phonio-v1-'+key}:{})},
       ...(body?{body}:{})});
   }
@@ -148,5 +159,5 @@ export function createPhonioStripe(env,cfg,fetcher=fetch){
       body:JSON.stringify({reference:ref})});
     check(response.received===true);return true;
   }
-  return {run,notify};
+  return {run,notify,verify};
 }
