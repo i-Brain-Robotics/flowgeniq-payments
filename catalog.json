@@ -301,29 +301,29 @@
     },
     {
       "id": "credits-6000",
-      "name": "7,500 Credits Top-Up",
+      "name": "6,000 Credits Top-Up",
       "once": 50000,
       "monthly": 0,
       "kind": "digital",
-      "credits": 7500,
+      "credits": 6000,
       "planId": "ca455ab7-e97f-4af4-a8ee-ba526245d597"
     },
     {
       "id": "credits-12500",
-      "name": "18,000 Credits Top-Up",
+      "name": "12,500 Credits Top-Up",
       "once": 100000,
       "monthly": 0,
       "kind": "digital",
-      "credits": 18000,
+      "credits": 12500,
       "planId": "a866eca6-1ed1-46cb-9146-144ecd2da9b6"
     },
     {
       "id": "credits-32500",
-      "name": "50,000 Credits Top-Up",
+      "name": "32,500 Credits Top-Up",
       "once": 250000,
       "monthly": 0,
       "kind": "digital",
-      "credits": 50000,
+      "credits": 32500,
       "planId": "7700672a-ed41-4867-9e10-5fd9d5fe793a"
     },
     {
