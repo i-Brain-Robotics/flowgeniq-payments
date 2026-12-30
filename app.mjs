@@ -16,6 +16,26 @@ export function createApp(env,catalog,options={}){
  if(!cfg.baseUrl)throw new Error('Valid PUBLIC_BASE_URL or RENDER_EXTERNAL_URL required');
  // Keep the Phonio extension lazy. The standard shop starts and runs without it.
  let ph, phStripe, phBusy=0;
+ const liveCRM=catalog.id==='flowgeniq'&&cfg.baseUrl==='https://flowgeniq-payments.onrender.com'&&cfg.mode==='live';
+ let crm,crmBusy=0;
+ async function crmService(){
+   if(!liveCRM)throw new CheckoutError(404,'Not found.');
+   crm??=(await import('./crm/gateway.mjs')).createCrmGateway({env,cfg,store,fetcher:options.fetcher});
+   return crm;
+ }
+ // Recheck slow and missed notifications. Every transition requires a fresh provider read by MD.
+ let checking=false;
+ async function checkCRM(){
+   if(!liveCRM||checking)return;
+   checking=true;
+   try{
+     const g=await crmService();
+     await g.capabilities();
+     for(const row of await store.crmDue()){
+       try {await g.notify(row.provider,row.id)} catch {console.warn('CRM reconciliation deferred')}
+     }
+   }catch{console.warn('CRM readiness pending')}finally{checking=false}
+ }
  const qa = cfg.baseUrl==='https://phonio-md-check-1230.onrender.com' && cfg.mode==='test' &&
    env.PAYPAL_MODE==='sandbox' && env.PHONIO_ISOLATED_TEST==='true';
  const card = async () => {
@@ -40,6 +60,14 @@ export function createApp(env,catalog,options={}){
  async function handle(req,res){let isHtml=false,verificationRequest=false;try{
   const url=new URL(req.url,cfg.baseUrl),path=url.pathname;
   isHtml=req.method==='GET'&&!['/api/shop','/healthz','/readyz'].includes(path)||path==='/payments/create';
+  if(path.startsWith('/api/crm-subscriptions/')){
+    isHtml=false;
+    if(crmBusy>=6)throw new CheckoutError(429,'Please retry.');
+    crmBusy++;
+    try{if(await (await crmService()).handle(req,res))return;}
+    finally{crmBusy--}
+    throw new CheckoutError(404,'Not found.');
+  }
   if(req.method==='POST'&&['/api/phonio/paypal','/api/phonio/stripe'].includes(path)){
    isHtml=false;
    if(!req.headers.authorization||req.headers.origin||req.headers['transfer-encoding']||
@@ -92,6 +120,12 @@ export function createApp(env,catalog,options={}){
   if(req.method==='GET'&&path==='/payments/cancel'){send(res,200,page(catalog,cfg,'Checkout cancelled','<section class="card"><h1>Checkout cancelled.</h1><p>Check your provider receipt before starting another payment.</p></section>'),true);return;}
   if(req.method==='POST'&&path==='/payments/webhooks/stripe'){
    const raw=await body(req,262144);if(!stripeSignature(raw,req.headers['stripe-signature'],cfg.stripeWebhookSecret))throw new CheckoutError(400,'Invalid webhook signature.');const event=json(raw);
+   const obj=event.data?.object;
+   const ref=obj?.metadata?.md_crm||obj?.parent?.subscription_details?.metadata?.md_crm||obj?.subscription_details?.metadata?.md_crm;
+   if(liveCRM&&event.livemode===true&&typeof ref==='string'&&ref.startsWith('crm:')){
+     await (await crmService()).notify('stripe',ref,event.id);
+     send(res,200,{received:true});return;
+   }
    if(catalog.id==='flowgeniq' && (qa||cfg.baseUrl==='https://flowgeniq-payments.onrender.com') &&
       (event.data?.object?.metadata?.phonio_ref || event.type==='charge.dispute.created') &&
       await (await card()).notify(event)){
@@ -104,6 +138,10 @@ export function createApp(env,catalog,options={}){
    const event=json(await body(req,262144));if(!await providers.verifyPayPal(req.headers,event))throw new CheckoutError(400,'Invalid webhook signature.');
    if(event.event_type?.startsWith('BILLING.SUBSCRIPTION.')||event.event_type?.startsWith('PAYMENT.SALE.')||['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED','PAYMENT.CAPTURE.PENDING','PAYMENT.CAPTURE.DENIED','PAYMENT.CAPTURE.REFUNDED','PAYMENT.CAPTURE.REVERSED'].includes(event.event_type)){
     const ref=await providers.paypalReference(event);
+    if(liveCRM&&typeof ref==='string'&&ref.startsWith('crm:')){
+      await (await crmService()).notify('paypal',ref,event.id);
+      send(res,200,{received:true});return;
+    }
     // No additional calls on the normal checkout path. Even after sales pause,
     // keep processing verified Phonio refunds while merchant routing is present.
     if(env.PHONIO_PAYPAL_MERCHANT_ID && (ref?.startsWith('phonio:') ||
@@ -129,6 +167,6 @@ export function createApp(env,catalog,options={}){
      console.warn('Phonio Stripe startup unavailable',reason);
    }
  }
- return {handle,checkPhonioCard,close:()=>store.close()};
+ return {handle,checkPhonioCard,checkCRM,close:()=>store.close()};
 }
 

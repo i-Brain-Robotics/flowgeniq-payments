@@ -10,6 +10,20 @@ export function createStore(env){
     async get(id){await initialize();return (await pool.query('SELECT data FROM payment_orders WHERE id=$1',[id])).rows[0]?.data;},
     async lock(id,operation){await initialize();const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[id]);const order=(await client.query('SELECT data FROM payment_orders WHERE id=$1',[id])).rows[0]?.data;if(!order)throw new Error('Order not found');const result=await operation(order);await client.query('UPDATE payment_orders SET data=$2::jsonb,updated_at=NOW() WHERE id=$1',[id,JSON.stringify(order)]);await client.query('COMMIT');return result;}catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}},
     async event(provider,id,orderId,status){await initialize();return (await pool.query('INSERT INTO payment_events(id,provider,order_id,status) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO NOTHING RETURNING id',[provider+':'+id,provider,orderId,status])).rowCount>0;},
+    async crmDue(){
+      await initialize();
+      const {rows}=await pool.query(`SELECT id,data->>'provider' AS provider FROM payment_orders
+        WHERE id LIKE 'crm:%' AND data->>'mode'='live' AND data ? 'checkout'
+        AND data->'state'->>'status' NOT IN ('review','expired','canceled')
+        AND updated_at < now() - CASE
+          WHEN data->'state'->>'status'='paid' THEN interval '1 day'
+          WHEN data->'state'->>'status'='active' AND (data->'state'->>'end')::bigint > EXTRACT(EPOCH FROM now())+300 THEN interval '4 hours'
+          WHEN created_at < now()-interval '2 days' AND data->'state'->>'status'='pending' THEN interval '1 day'
+          ELSE interval '2 minutes' END
+        AND (data->'state'->>'status'!='paid' OR created_at>now()-interval '90 days')
+        ORDER BY updated_at LIMIT 12`);
+      return rows;
+    },
     close:()=>pool?.end()
   };
 }

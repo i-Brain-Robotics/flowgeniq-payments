@@ -1,0 +1,661 @@
+{
+  "revision": "crm-2026-12-29",
+  "currency": "USD",
+  "offers": [
+    {
+      "id": "standalone-essential",
+      "name": "Essential",
+      "route": "standalone",
+      "group": "business",
+      "monthly": 2900,
+      "annual": 29000,
+      "spaces": 1,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 1000,
+        "design": 1,
+        "chat": 200,
+        "operator": 20
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "One business · core CRM, inbox, calendar"
+    },
+    {
+      "id": "platform-essential",
+      "name": "Essential",
+      "route": "platform",
+      "group": "business",
+      "monthly": 1900,
+      "annual": 19000,
+      "spaces": 1,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 1000,
+        "design": 1,
+        "chat": 200,
+        "operator": 20
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "One business · core CRM, inbox, calendar"
+    },
+    {
+      "id": "standalone-growth",
+      "name": "Growth",
+      "route": "standalone",
+      "group": "business",
+      "monthly": 4900,
+      "annual": 49000,
+      "spaces": 1,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 5000,
+        "design": 2,
+        "chat": 750,
+        "operator": 60
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "One business · campaigns, workflows, AI agents"
+    },
+    {
+      "id": "platform-growth",
+      "name": "Growth",
+      "route": "platform",
+      "group": "business",
+      "monthly": 3900,
+      "annual": 39000,
+      "spaces": 1,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 5000,
+        "design": 2,
+        "chat": 750,
+        "operator": 60
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "One business · campaigns, workflows, AI agents"
+    },
+    {
+      "id": "standalone-scale",
+      "name": "Scale",
+      "route": "standalone",
+      "group": "business",
+      "monthly": 7900,
+      "annual": 79000,
+      "spaces": 3,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 15000,
+        "design": 4,
+        "chat": 2250,
+        "operator": 180
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "Up to three locations · analytics, store, API"
+    },
+    {
+      "id": "platform-scale",
+      "name": "Scale",
+      "route": "platform",
+      "group": "business",
+      "monthly": 6900,
+      "annual": 69000,
+      "spaces": 3,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 15000,
+        "design": 4,
+        "chat": 2250,
+        "operator": 180
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "Up to three locations · analytics, store, API"
+    },
+    {
+      "id": "standalone-agency-launch",
+      "name": "Agency Launch",
+      "route": "standalone",
+      "group": "partners",
+      "monthly": 7900,
+      "annual": 79000,
+      "spaces": 3,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 6000,
+        "design": 3,
+        "chat": 1500,
+        "operator": 90
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "One to three managed clients"
+    },
+    {
+      "id": "platform-agency-launch",
+      "name": "Agency Launch",
+      "route": "platform",
+      "group": "partners",
+      "monthly": 6900,
+      "annual": 69000,
+      "spaces": 3,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 6000,
+        "design": 3,
+        "chat": 1500,
+        "operator": 90
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "One to three managed clients"
+    },
+    {
+      "id": "standalone-agency",
+      "name": "Agency",
+      "route": "standalone",
+      "group": "partners",
+      "monthly": 16900,
+      "annual": 169000,
+      "spaces": 10,
+      "minSpaces": 4,
+      "extra": 400,
+      "allowances": {
+        "email": 20000,
+        "design": 10,
+        "chat": 5000,
+        "operator": 300
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 29700,
+      "description": "Four to ten managed clients"
+    },
+    {
+      "id": "platform-agency",
+      "name": "Agency",
+      "route": "platform",
+      "group": "partners",
+      "monthly": 14900,
+      "annual": 149000,
+      "spaces": 10,
+      "minSpaces": 4,
+      "extra": 400,
+      "allowances": {
+        "email": 20000,
+        "design": 10,
+        "chat": 5000,
+        "operator": 300
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 29700,
+      "description": "Four to ten managed clients"
+    },
+    {
+      "id": "standalone-white-label",
+      "name": "White Label",
+      "route": "standalone",
+      "group": "partners",
+      "monthly": 21900,
+      "annual": 219000,
+      "spaces": 15,
+      "minSpaces": 1,
+      "extra": 300,
+      "allowances": {
+        "email": 30000,
+        "design": 15,
+        "chat": 7500,
+        "operator": 450
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 29700,
+      "description": "Branded desktop contract · up to 15 clients"
+    },
+    {
+      "id": "platform-white-label",
+      "name": "White Label",
+      "route": "platform",
+      "group": "partners",
+      "monthly": 18900,
+      "annual": 189000,
+      "spaces": 15,
+      "minSpaces": 1,
+      "extra": 300,
+      "allowances": {
+        "email": 30000,
+        "design": 15,
+        "chat": 7500,
+        "operator": 450
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 29700,
+      "description": "Branded desktop contract · up to 15 clients"
+    },
+    {
+      "id": "standalone-reseller",
+      "name": "Reseller",
+      "route": "standalone",
+      "group": "partners",
+      "monthly": 27900,
+      "annual": 279000,
+      "spaces": 20,
+      "minSpaces": 1,
+      "extra": 200,
+      "allowances": {
+        "email": 50000,
+        "design": 20,
+        "chat": 10000,
+        "operator": 600
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 29700,
+      "description": "Manual client billing · up to 20 clients"
+    },
+    {
+      "id": "platform-reseller",
+      "name": "Reseller",
+      "route": "platform",
+      "group": "partners",
+      "monthly": 24900,
+      "annual": 249000,
+      "spaces": 20,
+      "minSpaces": 1,
+      "extra": 200,
+      "allowances": {
+        "email": 50000,
+        "design": 20,
+        "chat": 10000,
+        "operator": 600
+      },
+      "intro": [
+        100,
+        90
+      ],
+      "reference": 29700,
+      "description": "Manual client billing · up to 20 clients"
+    },
+    {
+      "id": "standalone-reseller-pro",
+      "name": "Reseller Pro",
+      "route": "standalone",
+      "group": "partners",
+      "monthly": 34900,
+      "annual": 349000,
+      "spaces": 20,
+      "minSpaces": 1,
+      "extra": 200,
+      "allowances": {
+        "email": 50000,
+        "design": 20,
+        "chat": 10000,
+        "operator": 600
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 49700,
+      "description": "Automated resale · provisioning review required"
+    },
+    {
+      "id": "platform-reseller-pro",
+      "name": "Reseller Pro",
+      "route": "platform",
+      "group": "partners",
+      "monthly": 29900,
+      "annual": 299000,
+      "spaces": 20,
+      "minSpaces": 1,
+      "extra": 200,
+      "allowances": {
+        "email": 50000,
+        "design": 20,
+        "chat": 10000,
+        "operator": 600
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 49700,
+      "description": "Automated resale · provisioning review required"
+    },
+    {
+      "id": "platform-suite-growth-flex",
+      "name": "Suite Growth Flex",
+      "route": "platform",
+      "group": "flex",
+      "monthly": 4900,
+      "annual": 49000,
+      "spaces": 1,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 5000,
+        "design": 2,
+        "chat": 750,
+        "operator": 60
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "Site tools and CRM · separately metered non-CRM work"
+    },
+    {
+      "id": "platform-suite-scale-flex",
+      "name": "Suite Scale Flex",
+      "route": "platform",
+      "group": "flex",
+      "monthly": 6900,
+      "annual": 69000,
+      "spaces": 1,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 15000,
+        "design": 4,
+        "chat": 1500,
+        "operator": 90
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "Automation and CRM · separately metered non-CRM work"
+    },
+    {
+      "id": "platform-suite-enterprise-flex",
+      "name": "Suite Enterprise Flex",
+      "route": "platform",
+      "group": "flex",
+      "monthly": 8900,
+      "annual": 89000,
+      "spaces": 3,
+      "minSpaces": 1,
+      "extra": 0,
+      "allowances": {
+        "email": 20000,
+        "design": 5,
+        "chat": 2250,
+        "operator": 180
+      },
+      "intro": [
+        100,
+        100
+      ],
+      "reference": 9700,
+      "description": "API and CRM · separately metered non-CRM work"
+    }
+  ],
+  "meters": [
+    {
+      "id": "lines",
+      "label": "Rented lines",
+      "unit": 1,
+      "micros": 1150000,
+      "reference": 1150000
+    },
+    {
+      "id": "campaigns",
+      "label": "Active low-volume campaigns",
+      "unit": 1,
+      "micros": 1500000,
+      "reference": 1500000
+    },
+    {
+      "id": "sms",
+      "label": "SMS segments, both ways",
+      "unit": 1,
+      "micros": 6900,
+      "reference": 7470
+    },
+    {
+      "id": "mmsOut",
+      "label": "MMS outbound",
+      "unit": 1,
+      "micros": 19000,
+      "reference": 22000
+    },
+    {
+      "id": "mmsIn",
+      "label": "MMS inbound",
+      "unit": 1,
+      "micros": 12000,
+      "reference": 16500
+    },
+    {
+      "id": "outbound",
+      "label": "US outbound minutes",
+      "unit": 1,
+      "micros": 16000,
+      "reference": 16600
+    },
+    {
+      "id": "inbound",
+      "label": "US inbound minutes",
+      "unit": 1,
+      "micros": 11000,
+      "reference": 11650
+    },
+    {
+      "id": "email",
+      "label": "Bulk email sends",
+      "unit": 1000,
+      "micros": 550000,
+      "reference": 675000
+    },
+    {
+      "id": "voice",
+      "label": "AI minutes, within calls",
+      "unit": 1,
+      "micros": 104000,
+      "reference": 60000
+    },
+    {
+      "id": "chat",
+      "label": "Chat replies",
+      "unit": 1,
+      "micros": 1000,
+      "reference": 0
+    },
+    {
+      "id": "operator",
+      "label": "Operator steps",
+      "unit": 1,
+      "micros": 25000,
+      "reference": 0
+    },
+    {
+      "id": "design",
+      "label": "Premium email designs",
+      "unit": 1,
+      "micros": 1490000,
+      "reference": 0
+    },
+    {
+      "id": "edits",
+      "label": "Design refinements",
+      "unit": 1,
+      "micros": 0,
+      "reference": 0
+    },
+    {
+      "id": "workflows",
+      "label": "Standard workflows",
+      "unit": 1,
+      "micros": 0,
+      "reference": 0
+    },
+    {
+      "id": "embeddings",
+      "label": "Embedding tokens (millions)",
+      "unit": 1,
+      "micros": 60000,
+      "reference": 0
+    }
+  ],
+  "setup": 1950,
+  "referenceSetup": 2250,
+  "smsCarrier": 3500,
+  "mmsCarrier": 9000,
+  "voiceIntro": 59000,
+  "embeddings": 2,
+  "maxSpaces": 50,
+  "scenarios": {
+    "No usage": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "Light": [
+      1,
+      1,
+      125,
+      5,
+      5,
+      60,
+      30,
+      2000,
+      20,
+      100,
+      10,
+      1,
+      2,
+      1,
+      0.25
+    ],
+    "Typical": [
+      1,
+      1,
+      1000,
+      20,
+      10,
+      300,
+      100,
+      5000,
+      100,
+      500,
+      30,
+      1,
+      4,
+      2,
+      1
+    ],
+    "Heavy": [
+      1,
+      1,
+      5000,
+      100,
+      50,
+      1500,
+      500,
+      20000,
+      400,
+      2000,
+      100,
+      2,
+      10,
+      5,
+      2
+    ],
+    "Voice stress": [
+      1,
+      1,
+      125,
+      5,
+      5,
+      3200,
+      300,
+      2000,
+      3000,
+      500,
+      30,
+      1,
+      4,
+      2,
+      1
+    ],
+    "SMS stress": [
+      1,
+      1,
+      30000,
+      20,
+      10,
+      200,
+      100,
+      2000,
+      0,
+      50,
+      10,
+      1,
+      2,
+      1,
+      1
+    ]
+  }
+}
