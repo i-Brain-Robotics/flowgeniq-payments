@@ -15,10 +15,18 @@ export function createApp(env,catalog,options={}){
  const cfg=configuration(env,catalog),store=options.store||createStore(env),providers=options.providers||createProviders(cfg,catalog,options.fetcher),buckets=new Map();
  if(!cfg.baseUrl)throw new Error('Valid PUBLIC_BASE_URL or RENDER_EXTERNAL_URL required');
  // Keep the Phonio extension lazy. The standard shop starts and runs without it.
- let ph, phBusy=0;
+ let ph, phStripe, phBusy=0;
+ const qa = cfg.baseUrl==='https://phonio-md-check-1230.onrender.com' && cfg.mode==='test' &&
+   env.PAYPAL_MODE==='sandbox' && env.PHONIO_ISOLATED_TEST==='true';
+ const card = async () => {
+   if(catalog.id!=='flowgeniq' || (!qa && cfg.baseUrl!=='https://flowgeniq-payments.onrender.com'))
+     throw new CheckoutError(503,'Card connection unavailable.');
+   if(!phStripe)phStripe=(await import('./phonio-stripe.mjs')).createPhonioStripe(env,cfg,options.fetcher);
+   return phStripe;
+ };
  const phonio = async () => {
    if(catalog.id!=='flowgeniq' || !cfg.providers.includes('paypal') ||
-      cfg.baseUrl!=='https://flowgeniq-payments.onrender.com')
+      (!qa && cfg.baseUrl!=='https://flowgeniq-payments.onrender.com'))
      throw new CheckoutError(503,'PayPal connection unavailable.');
    if(!ph)ph=(await import('./phonio.mjs')).createPhonio(env,'flowgeniq',options.fetcher);
    return ph;
@@ -32,13 +40,16 @@ export function createApp(env,catalog,options={}){
  async function handle(req,res){let isHtml=false,verificationRequest=false;try{
   const url=new URL(req.url,cfg.baseUrl),path=url.pathname;
   isHtml=req.method==='GET'&&!['/api/shop','/healthz','/readyz'].includes(path)||path==='/payments/create';
-  if(req.method==='POST'&&path==='/api/phonio/paypal'){
+  if(req.method==='POST'&&['/api/phonio/paypal','/api/phonio/stripe'].includes(path)){
    isHtml=false;
    if(!req.headers.authorization||req.headers.origin||req.headers['transfer-encoding']||
       Number(req.headers['content-length']||0)!==0)throw new CheckoutError(403,'Server grant required.');
    if(phBusy>=4)throw new CheckoutError(429,'Try again shortly.');
    phBusy++;
-   try{send(res,200,await (await phonio()).run(req.headers.authorization));}finally{phBusy--;}
+   try{
+     const gateway=path.endsWith('/stripe') ? await card() : await phonio();
+     send(res,200,await gateway.run(req.headers.authorization));
+   }finally{phBusy--;}
    return;
   }
   if(req.method==='GET'&&path==='/healthz'){send(res,200,{status:'ok',service:catalog.id+'-payments',paymentMode:cfg.mode});return;}
@@ -81,6 +92,11 @@ export function createApp(env,catalog,options={}){
   if(req.method==='GET'&&path==='/payments/cancel'){send(res,200,page(catalog,cfg,'Checkout cancelled','<section class="card"><h1>Checkout cancelled.</h1><p>Check your provider receipt before starting another payment.</p></section>'),true);return;}
   if(req.method==='POST'&&path==='/payments/webhooks/stripe'){
    const raw=await body(req,262144);if(!stripeSignature(raw,req.headers['stripe-signature'],cfg.stripeWebhookSecret))throw new CheckoutError(400,'Invalid webhook signature.');const event=json(raw);
+   if(catalog.id==='flowgeniq' && (qa||cfg.baseUrl==='https://flowgeniq-payments.onrender.com') &&
+      (event.data?.object?.metadata?.phonio_ref || event.type==='charge.dispute.created') &&
+      await (await card()).notify(event)){
+     send(res,200,{received:true});return;
+   }
    if(['checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.async_payment_failed'].includes(event.type)&&event.data?.object?.metadata?.brand===catalog.id){if(typeof event.id!=='string'||event.id.length>200)throw new CheckoutError(400,'Invalid event.');const s=event.data.object,o=await getOrder(s.metadata.payment_reference);if(!['stripe','affirm'].includes(o.provider)||o.checkout?.id!==s.id)throw new CheckoutError(409,'Payment mismatch.');const r=await status(o);await store.event('stripe',event.id,o.id,r.status);}
    send(res,200,{received:true});return;
   }
