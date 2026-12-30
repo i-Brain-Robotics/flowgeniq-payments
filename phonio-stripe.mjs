@@ -36,6 +36,7 @@ export function createPhonioStripe(env,cfg,fetcher=fetch){
   const route=app+'/api/v1/billing/card';
   async function request(url,init){
     const res=await fetcher(url,{...init,signal:AbortSignal.timeout(9500),redirect:'error'});
+    if(!res.ok && !live)console.warn("Stripe QA request",new URL(url).hostname,res.status);
     check(res.ok);return res.json();
   }
   async function stripe(path,body,key){
@@ -76,6 +77,16 @@ export function createPhonioStripe(env,cfg,fetcher=fetch){
       b.set('metadata['+k+']',v); b.set('payment_intent_data[metadata]['+k+']',v);
     }
     const s=await stripe('checkout/sessions',b,'create-'+g.ref);
+    if(!live){
+      const address=URL.canParse(s.url)?new URL(s.url):null;
+      console.info("Stripe QA validation",JSON.stringify({
+        id:id(s.id), object:s.object==='checkout.session',amount:s.amount_total===g.cents,
+        mode:s.mode==='payment'&&s.livemode===false, currency:s.currency==='usd', ref:s.client_reference_id===g.ref,
+        tags:matches(s,g), open:s.status==='open', unpaid:s.payment_status==='unpaid',
+        host:address?.origin==='https://checkout.stripe.com',standardPath:address?.pathname==='/c/pay/'+s.id,
+        parts:address?.pathname.split('/').map(part=>['c','pay','checkout','test','v1','v2',''].includes(part)?part:part===s.id?'session':'other')
+      }));
+    }
     validateSession(s,g);
     const url=new URL(s.url);
     check(s.status==='open' && s.payment_status==='unpaid' && url.origin==='https://checkout.stripe.com' &&
@@ -86,6 +97,7 @@ export function createPhonioStripe(env,cfg,fetcher=fetch){
     check(id(g.session));
     const s=await stripe('checkout/sessions/'+g.session+'?expand[]=line_items&expand[]=payment_intent.latest_charge');
     validateSession(s,g);
+    if(!live)console.info('Stripe QA receipt',s.status,s.payment_status,s.payment_intent?.status);
     const item=s.line_items?.data?.[0];
     check(s.line_items?.data?.length===1 && !s.line_items.has_more && item.quantity===1 &&
           item.price?.unit_amount===g.cents && item.price?.currency==='usd' && !item.price?.recurring);
