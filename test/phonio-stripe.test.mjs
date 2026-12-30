@@ -62,6 +62,15 @@ for(const item of samples)test('MD Stripe create, reconcile, replay and refund Â
  f.g.action='status';f.charge.amount_refunded=item[1];
  assert.equal((await f.run()).refunded,item[1]);
 });
+test('hosted Checkout accepts a route variation only on the exact Stripe host and matching session',async()=>{
+ const f=fixture();
+ f.s.url='https://checkout.stripe.com/v3/pay/'+sid+'#fixture';
+ assert.equal((await f.run()).url,f.s.url);
+ for(const path of ['/c/pay/'+sid+'other','/c/pay/'+sid+'/next','/c/not-pay/'+sid,'/c/pay/other?session='+sid]){
+   f.s.url='https://checkout.stripe.com'+path;
+   await assert.rejects(f.run);
+ }
+});
 test('read-only verification does not create an order or return credentials',async()=>{
  const f=fixture();f.g.action='verify';const result=await f.run();
  assert.equal(result.checkout,true);assert.equal(f.calls.length,2);assert.equal(f.calls[1].o.method,'GET');

@@ -77,20 +77,12 @@ export function createPhonioStripe(env,cfg,fetcher=fetch){
       b.set('metadata['+k+']',v); b.set('payment_intent_data[metadata]['+k+']',v);
     }
     const s=await stripe('checkout/sessions',b,'create-'+g.ref);
-    if(!live){
-      const address=URL.canParse(s.url)?new URL(s.url):null;
-      console.info("Stripe QA validation",JSON.stringify({
-        id:id(s.id), object:s.object==='checkout.session',amount:s.amount_total===g.cents,
-        mode:s.mode==='payment'&&s.livemode===false, currency:s.currency==='usd', ref:s.client_reference_id===g.ref,
-        tags:matches(s,g), open:s.status==='open', unpaid:s.payment_status==='unpaid',
-        host:address?.origin==='https://checkout.stripe.com',standardPath:address?.pathname==='/c/pay/'+s.id,
-        parts:address?.pathname.split('/').map(part=>['c','pay','checkout','test','v1','v2',''].includes(part)?part:part===s.id?'session':'other')
-      }));
-    }
     validateSession(s,g);
     const url=new URL(s.url);
+    // Stripe may change the hosted Checkout route. Bind the returned URL to this exact session.
+    const hosted=/^\/[A-Za-z0-9_-]{1,32}\/pay\/([^/]+)$/.exec(url.pathname);
     check(s.status==='open' && s.payment_status==='unpaid' && url.origin==='https://checkout.stripe.com' &&
-      !url.username && !url.password && url.pathname==='/c/pay/'+s.id);
+      !url.username && !url.password && hosted?.[1]===s.id);
     return {session:s.id,url:url.href};
   }
   async function read(g,capture){
