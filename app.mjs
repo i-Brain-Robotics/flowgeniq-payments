@@ -117,6 +117,18 @@ export function createApp(env,catalog,options={}){
   }
   send(res,404,{error:'Not found'});
  }catch(e){const status=e instanceof CheckoutError?e.status:503,message=(e instanceof CheckoutError?e.message:'Payment service temporarily unavailable.')+(verificationRequest&&Number.isInteger(e.providerStatus)?' Provider response: HTTP '+e.providerStatus+(e.providerCode?' ('+e.providerCode+')':'')+'.':'');if(status>=500)console.error(JSON.stringify({event:'payment_error',status,code:e.code||'service_unavailable'}));send(res,status,isHtml?page(catalog,cfg,'Payment service',`<section class="card"><h1>${status>=500?'Checkout unavailable':'Please review your order'}</h1><p>${message}</p></section>`):{error:message},isHtml);}}
- return {handle,close:()=>store.close()};
+ async function checkPhonioCard(){
+   if(catalog.id!=='flowgeniq'||cfg.mode!=='live'||env.PHONIO_STRIPE_CHECKOUT!=='live'||
+     cfg.baseUrl!=='https://flowgeniq-payments.onrender.com')return;
+   // Startup is read-only and never blocks the other payment providers.
+   try{
+     const result=await (await card()).verify();
+     console.info('Phonio Stripe startup',result.authenticated&&result.checkout?'authenticated':'disabled');
+   }catch(e){
+     const reason=/^phonio_stripe_\d{3}$/.test(e?.code)?e.code:'configuration_or_transport';
+     console.warn('Phonio Stripe startup unavailable',reason);
+   }
+ }
+ return {handle,checkPhonioCard,close:()=>store.close()};
 }
 
