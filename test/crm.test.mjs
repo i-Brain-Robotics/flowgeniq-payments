@@ -12,7 +12,7 @@ const ok=data=>Response.json(data);
 const seconds=()=>Math.floor(Date.now()/1000);
 const chargeId="ch_local";
 const key='sk_'+'live_'+randomBytes(16).toString('hex');
-const env={RENDER_EXTERNAL_URL:md,PAYMENT_MODE:"live",PAYPAL_MODE:"live",STRIPE_SECRET_KEY:key,
+const env={RENDER_EXTERNAL_URL:md,PAYMENT_MODE:"live",PAYPAL_MODE:"live",CRM_STRIPE_SECRET_KEY:key,STRIPE_SECRET_KEY:"sk_"+"live_shop_unused",PHONIO_STRIPE_SECRET_KEY:"rk_"+"live_other_unused",
   STRIPE_WEBHOOK_SECRET:'whsec_abcdefgh',PAYPAL_CLIENT_ID:'fixture-merchant',PAYPAL_CLIENT_SECRET:'local-only-test',
   PAYPAL_WEBHOOK_ID:'WH-CRM-FIXTURE',CHECKOUT_SIGNING_SECRET:randomBytes(32).toString('hex')};
 const {privateKey,publicKey}=generateKeyPairSync('ed25519');
@@ -26,7 +26,7 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
     assert.equal(options.redirect,'error');
     if(url===suite+'/api/v1/crm/signing-key')return ok({key:publicKey.export({format:'jwk'}).x});
     if(u.origin==="https://api.stripe.com"){
-      assert.equal(options.headers.Authorization,"Bearer "+env.STRIPE_SECRET_KEY);
+      assert.equal(options.headers.Authorization,"Bearer "+env.CRM_STRIPE_SECRET_KEY);
       if(path==="/v1/subscriptions")return ok({data:[]});
       if(path==="/v1/account")return ok({id:f.badPin?"acct_WRONG":"acct_fixtureonly",charges_enabled:true});
       if(path==="/v1/checkout/sessions"){
@@ -97,6 +97,14 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
       status:({pending:"APPROVAL_PENDING",past_due:"SUSPENDED",refunded:"ACTIVE",canceled:"CANCELLED"})[o.state]||"ACTIVE",
       billing_info:{last_payment:{amount,time},next_billing_time:new Date((o.start+(o.term==="year"?365:30)*86400)*1000).toISOString()}});
   };
+  const {createCrmGateway}=await import('../crm/gateway.mjs');
+  const {configuration}=await import('../catalog.mjs');
+  const cfg=configuration(env,catalog);
+  for(const crmKey of [undefined,env.STRIPE_SECRET_KEY,env.PHONIO_STRIPE_SECRET_KEY]){
+    const g=createCrmGateway({env:{...env,CRM_STRIPE_SECRET_KEY:crmKey},cfg,store,fetcher});
+    assert.deepEqual((await g.capabilities()).providers,["paypal"]);
+    assert.equal((await g.capabilities()).checks.stripe,"crm_key_required");
+  }
   const app=createApp(env,validateCatalog(catalog),{fetcher,store}),server=createServer(app.handle);
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   t.after(async()=>{await new Promise(r=>server.close(r));await app.close()});

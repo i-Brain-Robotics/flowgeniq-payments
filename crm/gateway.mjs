@@ -37,7 +37,10 @@ function quote(data) {
 const result=o=>({...base,id:o.id,invoice:o.invoice,offer:o.offer,term:o.term,amount:o.amount,provider:o.provider,...o.state});
 
 export function createCrmGateway({env,cfg,store,fetcher=fetch}){
-  const client=providerClient({key:cfg.stripeSecret,stripeHook:cfg.stripeWebhookSecret,
+  // A dedicated key is mandatory. Never borrow the shop or Phonio Stripe key.
+  const crmKey=env.CRM_STRIPE_SECRET_KEY;
+  const independent=typeof crmKey==="string"&&crmKey!==env.PHONIO_STRIPE_SECRET_KEY&&crmKey!==cfg.stripeSecret;
+  const client=providerClient({key:independent?crmKey:undefined,stripeHook:cfg.stripeWebhookSecret,
     paypalId:cfg.paypalClient,paypalSecret:cfg.paypalSecret,paypalHook:cfg.paypalWebhookId,
     returnOrigin:'https://crm.flowgeniq.io',mdOrigin:origin},fetcher);
   const signer=signatures(cfg.signingSecret,fetcher);
@@ -48,7 +51,10 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
     if(!ready||until<Date.now()){
       until=Date.now()+60000;
       ready=Promise.allSettled(methods.map(method=>{
-        if(!cfg.providers.includes(method))return Promise.reject(Error('disabled'));
+        if(method==="stripe"){
+          if(!independent)return Promise.reject(Object.assign(Error("CRM key required"),{reason:"crm_key_required"}));
+          if(!(env.ENABLED_PROVIDERS||"stripe,paypal").split(",").includes("stripe"))return Promise.reject(Error("disabled"));
+        }else if(!cfg.providers.includes(method))return Promise.reject(Error("disabled"));
         return client.verify(method);
       })).then(results=>{
         const providers=methods.filter((_,i)=>results[i].status==='fulfilled');
