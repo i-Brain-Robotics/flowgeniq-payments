@@ -27,7 +27,7 @@ function purchaseDetails(g){
     ]
   };
 }
-const PHONIO = 'https://phonio.onrender.com/api/v1/billing/paypal';
+import {qaOrigin,qaVoice} from './phonio-stripe.mjs';
 const ROOT = {dedicated:'https://phonio-payments.onrender.com',flowgeniq:'https://flowgeniq-payments.onrender.com'};
 const API = {sandbox:'https://api-m.sandbox.paypal.com',live:'https://api-m.paypal.com'};
 const EVENTS = ['CHECKOUT.ORDER.APPROVED','PAYMENT.CAPTURE.COMPLETED','PAYMENT.CAPTURE.REFUNDED','PAYMENT.CAPTURE.REVERSED'];
@@ -66,7 +66,12 @@ function inspectOrder(order, grant) {
 }
 
 export function createPhonio(env, service='dedicated', fetcher=fetch) {
-  const mode=env.PAYPAL_MODE, base=API[mode], origin=ROOT[service];
+  const mode=env.PAYPAL_MODE, base=API[mode];
+  const sandbox=mode==='sandbox' && service==='flowgeniq' && env.PAYMENT_MODE==='test' &&
+    env.PHONIO_ISOLATED_TEST==='true' && env.RENDER_EXTERNAL_URL===qaOrigin;
+  const origin=sandbox?qaOrigin:ROOT[service];
+  const voice=sandbox?qaVoice:'https://phonio.onrender.com';
+  const PHONIO=voice+'/api/v1/billing/paypal';
   const hook=env.PAYPAL_WEBHOOK_ID, merchant=env.PHONIO_PAYPAL_MERCHANT_ID;
   const enabled = Boolean(origin && ['live','sandbox'].includes(mode) && env.PAYPAL_CLIENT_ID
     && env.PAYPAL_CLIENT_SECRET && hook && /^[a-zA-Z0-9-]{5,80}$/.test(hook));
@@ -106,7 +111,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
     // Resolve the short-lived grant directly at the fixed issuer. No client amount or return URL.
     const g=await request(PHONIO+'/grant',{method:'POST',headers:{Authorization:authorization}});
     valid(g.service===service && g.mode===mode && g.aud==='phonio-paypal-v1' &&
-      g.iss==='https://phonio.onrender.com' && g.exp*1000>Date.now());
+      g.iss===voice && g.exp*1000>Date.now());
     if(g.action==='verify')return verify();
     valid(reference(g.ref) && Number.isInteger(g.minutes) && g.minutes>=1 && g.minutes<=Math.floor(310000/RATE_CENTS)
       && g.currency==='USD' && Number.isSafeInteger(g.cents) && g.cents>=(g.topup===true ? RATE_CENTS : 1000) && g.cents<=310000
@@ -134,7 +139,7 @@ export function createPhonio(env, service='dedicated', fetcher=fetch) {
       valid(!g.guest || (g.guest===true && !renew && !g.save));
       const attributes=g.save?{attributes:{vault:{store_in_vault:'ON_SUCCESS',usage_type:'MERCHANT',customer_type:'CONSUMER'}}}:{};
       valid(checkout && (await verify()).webhook);
-      const back='https://phonio.onrender.com/dashboard/billing?checkout=';
+      const back=voice+'/dashboard/billing?checkout=';
       const order=await api('/v2/checkout/orders',{
         intent:'CAPTURE',
         purchase_units:[{custom_id:'phonio:'+g.ref,invoice_id:'PH-'+g.ref,
