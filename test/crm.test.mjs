@@ -28,7 +28,7 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
     if(u.origin==="https://api.stripe.com"){
       assert.equal(options.headers.Authorization,"Bearer "+env.CRM_STRIPE_SECRET_KEY);
       if(path==="/v1/subscriptions")return ok({data:[]});
-      if(path==="/v1/account")return ok({id:f.badPin?"acct_WRONG":"acct_fixtureonly",charges_enabled:true});
+      if(path==="/v1/account")return ok({id:f.badPin?"acct_WRONG":"acct_1McNlcL1Plpg2s7b",charges_enabled:true});
       if(path==="/v1/checkout/sessions"){
         const id=body.get("client_reference_id"), tag=id.slice(4).replaceAll("-","");
         const amount=Number(body.get("line_items[0][price_data][unit_amount]"));
@@ -100,11 +100,18 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
   const {createCrmGateway}=await import('../crm/gateway.mjs');
   const {configuration}=await import('../catalog.mjs');
   const cfg=configuration(env,catalog);
-  for(const crmKey of [undefined,env.STRIPE_SECRET_KEY,env.PHONIO_STRIPE_SECRET_KEY]){
+  for(const crmKey of [undefined,env.STRIPE_SECRET_KEY,env.PHONIO_STRIPE_SECRET_KEY," "+env.PHONIO_STRIPE_SECRET_KEY+" ", '"'+env.STRIPE_SECRET_KEY+'"']){
     const g=createCrmGateway({env:{...env,CRM_STRIPE_SECRET_KEY:crmKey},cfg,store,fetcher});
     assert.deepEqual((await g.capabilities()).providers,["paypal"]);
     assert.equal((await g.capabilities()).checks.stripe,"crm_key_required");
   }
+  const inspectKey=async crmKey=>createCrmGateway({env:{...env,CRM_STRIPE_SECRET_KEY:crmKey},cfg,store,fetcher}).capabilities();
+  assert.equal((await inspectKey("  '"+key+"'  \n")).checks.stripe,"verified");
+  assert.equal((await inspectKey("rk_test_fixture")).checks.stripe,"test_key_rejected");
+  assert.equal((await inspectKey("rk_live_****")).checks.stripe,"crm_key_format");
+  f.badPin=true;
+  assert.equal((await inspectKey(key)).checks.stripe,"merchant_mismatch");
+  f.badPin=false;
   const app=createApp(env,validateCatalog(catalog),{fetcher,store}),server=createServer(app.handle);
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   t.after(async()=>{await new Promise(r=>server.close(r));await app.close()});
@@ -134,6 +141,7 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
     const probe=await api("verify-checkout",{provider});
     assert.equal(probe.status,provider==="stripe"?"verified_expired":"verified_unapproved");
     assert.equal(probe.checkout_url,undefined);
+    if(provider==="stripe")assert.match(f.last,/^chk:/);
   }
   assert.equal(f.open,78);
 });

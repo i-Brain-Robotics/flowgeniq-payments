@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 
 export const paypalBase = "https://api-m.paypal.com";
 const stripe = "https://api.stripe.com/v1/";
+// Public Stripe merchant identifier from the MD account. It is not a credential.
+const mdStripeAccount = "acct_1McNlcL1Plpg2s7b";
+const preflight=(ok,reason)=>{if(!ok)throw Object.assign(new Error("Stripe preflight failed"),{reason})};
 const token = (prefix, value) => prefix + createHash("sha256").update(value).digest("hex").slice(0, 30);
 const is = (regex, value) => typeof value === "string" && regex.test(value);
 const id = obj => typeof obj === "string" ? obj : obj?.id;
@@ -57,7 +60,8 @@ export function providerClient(cfg, fetcher = fetch) {
     return response.status === 204 ? {} : response.json();
   }
   async function card(path, body, requestId) {
-    check(is(/^(sk|rk)_live_[A-Za-z0-9_]{8,}$/, key));
+    preflight(!is(/^(sk|rk)_test_/,key),"test_key_rejected");
+    preflight(is(/^(sk|rk)_live_[A-Za-z0-9_-]{8,}$/,key),"crm_key_format");
     return call(stripe+path,{
       method:body?"POST":"GET",headers:{Authorization:"Bearer "+key,"Stripe-Version":"2025-02-24.acacia",
         ...(body?{"Content-Type":"application/x-www-form-urlencoded","Idempotency-Key":requestId}:{})},
@@ -82,12 +86,13 @@ export function providerClient(cfg, fetcher = fetch) {
   }
   async function verify(method) {
     if (method === "stripe") {
-      check(is(/^whsec_[a-zA-Z0-9_]{8,}$/,stripeHook));
+      preflight(is(/^whsec_[a-zA-Z0-9_]{8,}$/,stripeHook),"webhook_config");
       const a=await card("account");
-      check(is(/^acct_[a-zA-Z0-9]{6,60}$/,a.id) && a.charges_enabled === true);
-      // The same live MD shop credential must be able to verify a paid subscription.
-      const page=await card("subscriptions?limit=1");
-      check(Array.isArray(page.data));
+      preflight(a.id===mdStripeAccount,"merchant_mismatch");
+      preflight(a.charges_enabled===true,a.charges_enabled===false?"charges_disabled":"charges_unconfirmed");
+      // Check read scope on the CRM key without retrieving any customer subscriptions.
+      const page=await card("subscriptions?limit=1&created%5Blt%5D=1");
+      preflight(Array.isArray(page.data),"subscription_list_unconfirmed");
       return a.id;
     }
     check(method === "paypal" && paypalId && paypalSecret && is(/^[A-Za-z0-9-]{6,64}$/,paypalHook));

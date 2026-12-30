@@ -36,10 +36,17 @@ function quote(data) {
 }
 const result=o=>({...base,id:o.id,invoice:o.invoice,offer:o.offer,term:o.term,amount:o.amount,provider:o.provider,...o.state});
 
+// Strip only wrapping whitespace or a single matching quote pair. Never log a credential.
+function normalizeKey(value) {
+  if(typeof value!=="string")return "";
+  const v=value.trim();
+  return v.length>=2&&["'",'"'].includes(v[0])&&v.at(-1)===v[0]?v.slice(1,-1).trim():v;
+}
+
 export function createCrmGateway({env,cfg,store,fetcher=fetch}){
   // A dedicated key is mandatory. Never borrow the shop or Phonio Stripe key.
-  const crmKey=env.CRM_STRIPE_SECRET_KEY;
-  const independent=typeof crmKey==="string"&&crmKey!==env.PHONIO_STRIPE_SECRET_KEY&&crmKey!==cfg.stripeSecret;
+  const crmKey=normalizeKey(env.CRM_STRIPE_SECRET_KEY);
+  const independent=!!crmKey&&crmKey!==normalizeKey(env.PHONIO_STRIPE_SECRET_KEY)&&crmKey!==normalizeKey(cfg.stripeSecret);
   const client=providerClient({key:independent?crmKey:undefined,stripeHook:cfg.stripeWebhookSecret,
     paypalId:cfg.paypalClient,paypalSecret:cfg.paypalSecret,paypalHook:cfg.paypalWebhookId,
     returnOrigin:'https://crm.flowgeniq.io',mdOrigin:origin},fetcher);
@@ -104,6 +111,8 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
     try {
       const order=quote({id:"crm:"+randomUUID(),offer:provider==="stripe"?"platform-essential":"standalone-essential",
         term:"monthly",provider,revision:catalog.revision});
+      // A no-buyer probe has no customer order. Its expiry events must never trigger billing.
+      order.id="chk:"+order.id.slice(4);
       order.name="Verification only · "+order.name;
       const checkout=await client.create(order);
       const evidence=await client.read({...order,checkout});
