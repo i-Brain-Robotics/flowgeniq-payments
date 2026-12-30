@@ -10,6 +10,11 @@ export function createStore(env){
     async get(id){await initialize();return (await pool.query('SELECT data FROM payment_orders WHERE id=$1',[id])).rows[0]?.data;},
     async lock(id,operation){await initialize();const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[id]);const order=(await client.query('SELECT data FROM payment_orders WHERE id=$1',[id])).rows[0]?.data;if(!order)throw new Error('Order not found');const result=await operation(order);await client.query('UPDATE payment_orders SET data=$2::jsonb,updated_at=NOW() WHERE id=$1',[id,JSON.stringify(order)]);await client.query('COMMIT');return result;}catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}},
     async event(provider,id,orderId,status){await initialize();return (await pool.query('INSERT INTO payment_events(id,provider,order_id,status) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO NOTHING RETURNING id',[provider+':'+id,provider,orderId,status])).rowCount>0;},
+    async claimCrmCheck(order){
+      await initialize();
+      return (await pool.query("INSERT INTO payment_orders(id,reference,data) VALUES ($1,$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING id",
+        [order.id,order.reference,JSON.stringify(order)])).rowCount===1;
+    },
     async crmDue(){
       await initialize();
       const {rows}=await pool.query(`SELECT id,data->>'provider' AS provider FROM payment_orders

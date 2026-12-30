@@ -1,4 +1,5 @@
 /** Live MD service. Accept only signed orders and pull actual provider evidence. */
+import {randomUUID} from "node:crypto";
 import {signatures,suite,origin} from './signatures.mjs';
 import {createUsage,readUsage} from './settlement.mjs';
 import catalog from "./crmCatalog.json" with {type:"json"};
@@ -84,7 +85,43 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
     return result(o);
   }
 
+  // A signed owner check creates an unassigned hosted session. The buyer URL is never returned,
+  // stored or opened. No payment method or subscriber is supplied. One attempt per release.
+  async function verifyCheckout(provider) {
+    requireValid(methods.includes(provider),400);
+    if(!(await capabilities()).providers.includes(provider))return {...base,provider,status:"unavailable"};
+    const id="crm-check:"+catalog.revision+":"+provider;
+    const ticket={id,reference:id,provider,mode:"verification",status:"checking",created:now()};
+    const claimed=await store.claimCrmCheck(ticket);
+    if(!claimed)return {...base,provider,status:(await store.get(id))?.status||"checking"};
+    let status="review";
+    try {
+      const order=quote({id:"crm:"+randomUUID(),offer:provider==="stripe"?"platform-essential":"standalone-essential",
+        term:"monthly",provider,revision:catalog.revision});
+      order.name="Verification only · "+order.name;
+      const checkout=await client.create(order);
+      const evidence=await client.read({...order,checkout});
+      requireValid(evidence.status==="pending");
+      if(provider==="stripe"){
+        const expired=await client.card("checkout/sessions/"+checkout.id+"/expire",new URLSearchParams(),"expire:"+order.id);
+        requireValid(expired.id===checkout.id&&expired.status==="expired"&&!expired.subscription);
+        status="verified_expired";
+      }else{
+        // This product and plan were just created for this check. No customer approval or payment.
+        await client.paypal("/v1/billing/plans/"+checkout.plan+"/deactivate",{},"end-"+order.id.slice(4,34));
+        const plan=await client.paypal("/v1/billing/plans/"+checkout.plan);
+        requireValid(plan.status==="INACTIVE"&&plan.id===checkout.plan&&plan.product_id===checkout.product);
+        status="verified_unapproved";
+      }
+    }catch(err){status=err.reason||"review"}
+    await store.lock(id,o=>{o.status=status});
+    return {...base,provider,status};
+  }
   async function operate(action,data) {
+    if(action==="verify-checkout"){
+      requireValid(fields(data,"provider"),400);
+      return verifyCheckout(data.provider);
+    }
     if (action==="providers") {
       requireValid(fields(data,""),400);
       return capabilities();
@@ -148,7 +185,7 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
       const action=req.url.slice(root.length);
       if(req.method==="GET"&&action==="signing-key")return send(res,200,{key:signer.publicKey});
       if(req.method==="GET"&&action==="readiness")return send(res,200,await capabilities());
-      requireValid(["providers","checkout","status"].includes(action),404);
+      requireValid(["providers","checkout","status","verify-checkout"].includes(action),404);
       requireValid(req.method==="POST"&&!req.headers.origin&&req.headers["content-type"]?.split(";")[0]==="application/json",400);
       const parts=[];let size=0;
       for await(const p of req){size+=p.length;requireValid(size<=2048,413);parts.push(p)}

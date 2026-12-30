@@ -19,6 +19,7 @@ const {privateKey,publicKey}=generateKeyPairSync('ed25519');
 test('Authenticate Suite and reconcile every CRM order, including a retry, payment and refund',async t=>{
   const f={open:0,segments:new Map()};
   const store={configured:true,ready:async()=>{},rows:new Map(),get(id){return this.rows.get(id)},
+    claimCrmCheck(row){if(this.rows.has(row.id))return false;this.rows.set(row.id,row);return true},
     put(row){if(!this.rows.has(row.id))this.rows.set(row.id,row)},lock(id,op){return op(this.rows.get(id))},close(){}};
   const fetcher=async(url,options={})=>{
     const u=new URL(url),path=u.pathname,body=options.body;
@@ -44,6 +45,7 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
         return ok({id:session,client_reference_id:id,metadata:{md_crm:id},livemode:true,mode:"subscription",status:"open",
           amount_total:amount,currency:"usd",url:"https://checkout.stripe.com/c/pay/"+session+"#review"});
       }
+      if(path.endsWith("/expire"))return ok({id:path.split("/").at(-2),status:"expired"});
       const key=path.split("/").at(-1),o=f.segments.get(key);
       if(path.startsWith("/v1/checkout/sessions/")){
         const complete=!["pending","expired"].includes(o.state);
@@ -75,6 +77,7 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
       f.segments.set(id,{...data,id});
       return ok({id});
     }
+    if(path.endsWith("/deactivate")){f.segments.get(path.split("/").at(-2)).status="INACTIVE";return ok({})}
     if(path.startsWith("/v1/billing/plans/"))return ok(f.segments.get(path.split("/").at(-1)));
     if(path==="/v1/billing/subscriptions"){
       f.open++;
@@ -119,6 +122,12 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
     assert.equal((await api('status',{id})).status,'review');
   }
   assert.equal(f.open,76);
+  for(const provider of ["stripe","paypal"])for(let i=0;i<2;i++){
+    const probe=await api("verify-checkout",{provider});
+    assert.equal(probe.status,provider==="stripe"?"verified_expired":"verified_unapproved");
+    assert.equal(probe.checkout_url,undefined);
+  }
+  assert.equal(f.open,78);
 });
 test('usage payment requires verified cents and a captured receipt',async()=>{
  const id='crm:'+randomUUID(),invoice='e'.repeat(64),amount=525;

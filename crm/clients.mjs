@@ -42,9 +42,17 @@ export function providerClient(cfg, fetcher = fetch) {
   async function call(url, opts) {
     const response = await fetcher(url,{ ...opts,redirect:"error",signal:AbortSignal.timeout(6500) });
     if (!response.ok) {
-      const stage = url.startsWith(stripe) ? (url.startsWith(stripe+"account")?"account":"billing") :
+      const stage = url.startsWith(stripe) ? (url.startsWith(stripe+"account")?"account":url.includes("checkout/sessions")?"session":"billing") :
         url.includes("oauth2")?"oauth":url.includes("webhooks")?"webhook":"billing";
-      throw Object.assign(new Error("MD provider request not confirmed"),{reason:stage+"_"+response.status});
+      const detail=await response.json().catch(()=>({}));
+      const code=detail?.error?.code||detail?.name;
+      const category=["api_key_expired","api_key_invalid","authentication_required","permission_error",
+        "invalid_api_key","secret_key_required","PERMISSION_DENIED","INVALID_REQUEST","NOT_AUTHORIZED",
+        "invalid_grant","invalid_client","UNPROCESSABLE_ENTITY"].includes(code)?code:
+        /invalid api key/i.test(detail?.error?.message)?"invalid_key":
+        /permission/i.test(detail?.error?.message)?"permission_denied":
+        /expired/i.test(detail?.error?.message)?"expired":"unconfirmed";
+      throw Object.assign(new Error("MD provider request not confirmed"),{reason:stage+"_"+response.status+"_"+category});
     }
     return response.status === 204 ? {} : response.json();
   }
