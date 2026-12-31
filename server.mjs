@@ -7,6 +7,8 @@ const server=createServer(app.handle);
 server.listen(Number(process.env.PORT||10000),'0.0.0.0',()=>{
   console.info(JSON.stringify({event:'listening',service:catalog.id+'-payments'}));
   void app.checkPhonioCard();
+  void app.refreshBillingPeer();
+  setInterval(()=>void app.refreshBillingPeer(),30000).unref();
   void app.checkCRM();
   setInterval(()=>void app.checkCRM(),120000).unref();
 });

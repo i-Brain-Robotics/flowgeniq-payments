@@ -265,5 +265,5 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
       return failure(res,error.http || (error instanceof SyntaxError?400:502));
     }
   }
-  return {handle,notify,capabilities,checkMonthly};
+  return {handle,notify,capabilities,checkMonthly,refreshPeer:signer.refreshPeer};
 }

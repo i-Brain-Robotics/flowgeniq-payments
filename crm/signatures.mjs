@@ -9,8 +9,9 @@ export function signatures(secret,fetcher){
   const key=createPrivateKey({key:Buffer.concat([Buffer.from('302e020100300506032b657004220420','hex'),Buffer.from(seed)]),format:'der',type:'pkcs8'});
   const publicKey=createPublicKey(key).export({format:'jwk'}).x;
   let trusted,until=0,pending;
-  async function suiteKey(){
-    if(trusted&&until>Date.now())return trusted;
+  async function suiteKey(renewBefore=0){
+    // An in-progress refresh must not block requests with a still-current key.
+    if(trusted&&until>Date.now()+renewBefore)return trusted;
     if(pending)return pending;
     pending=(async()=>{
       const r=await fetcher(suite+'/api/v1/crm/signing-key',{redirect:'error',signal:AbortSignal.timeout(5000)});
@@ -22,6 +23,9 @@ export function signatures(secret,fetcher){
     try{return await pending}finally{pending=null}
   }
   return {publicKey,
+    // Load from the existing pinned HTTPS endpoint between requests. Never
+    // lengthen the two-minute trust window on timeout or failed validation.
+    async refreshPeer(){await suiteKey(75000)},
     async accept(action,raw,h){
       const stamp=h['x-suite-time'],sig=h['x-suite-signature'];
       if(!/^\d{10}$/.test(stamp)||Math.abs(Date.now()/1000-Number(stamp))>90||

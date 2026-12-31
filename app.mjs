@@ -20,8 +20,18 @@ export function createApp(env,catalog,options={}){
  let crm,crmBusy=0;
  async function crmService(){
    if(!liveCRM)throw new CheckoutError(404,'Not found.');
-   crm??=(await import('./crm/gateway.mjs')).createCrmGateway({env,cfg,store,fetcher:options.fetcher});
+   if(!crm){
+     const {createCrmGateway}=await import('./crm/gateway.mjs');
+     crm??=createCrmGateway({env,cfg,store,fetcher:options.fetcher});
+   }
    return crm;
+ }
+ // Keep the Suite public verification key fresh before both synchronous
+ // Admin workers can be occupied waiting for concurrent billing responses.
+ async function refreshBillingPeer(){
+   if(!liveCRM)return;
+   try{await (await crmService()).refreshPeer()}
+   catch{console.warn('Suite billing peer refresh deferred')}
  }
  // Recheck slow and missed notifications. Every transition requires a fresh provider read by MD.
  let checking=false;
@@ -168,6 +178,6 @@ export function createApp(env,catalog,options={}){
      console.warn('Phonio Stripe startup unavailable',reason);
    }
  }
- return {handle,checkPhonioCard,checkCRM,close:()=>store.close()};
+ return {handle,checkPhonioCard,checkCRM,refreshBillingPeer,close:()=>store.close()};
 }
 
