@@ -6,6 +6,7 @@ import {createApp} from '../app.mjs';
 import {validateCatalog} from '../catalog.mjs';
 import catalog from '../catalog.json' with {type:"json"};
 import pricing from '../crm/crmCatalog.json' with {type:"json"};
+import {memberships,scope} from '../crm/suite.mjs';
 import {readUsage,createUsage} from '../crm/settlement.mjs';
 import {suite,origin as md} from '../crm/signatures.mjs';
 const ok=data=>Response.json(data);
@@ -27,12 +28,24 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
     if(url===suite+'/api/v1/crm/signing-key')return ok({key:publicKey.export({format:'jwk'}).x});
     if(u.origin==="https://api.stripe.com"){
       assert.equal(options.headers.Authorization,"Bearer "+env.CRM_STRIPE_SECRET_KEY);
+      if(path==="/v1/webhook_endpoints")return ok({data:f.noHook?[]:[{url:md+"/payments/webhooks/stripe",
+        livemode:true,status:"enabled",enabled_events:["checkout.session.completed"]}]});
+      if(path.startsWith("/v1/prices/")){
+        const p=memberships.find(m=>path.endsWith(m.price));
+        return ok({id:p.price,active:true,livemode:true,currency:'usd',unit_amount:p.amount,recurring:{interval:"month",interval_count:1}});
+      }
       if(path==="/v1/subscriptions")return ok({data:[]});
       if(path==="/v1/account")return ok({id:f.badPin?"acct_WRONG":"acct_1McNlcL1Plpg2s7b",charges_enabled:true});
       if(path==="/v1/checkout/sessions"){
         const id=body.get("client_reference_id"), tag=id.slice(4).replaceAll("-","");
-        const amount=Number(body.get("line_items[0][price_data][unit_amount]"));
-        const term=body.get("line_items[0][price_data][recurring][interval]");
+        const price=body.get('line_items[0][price]'),plan=memberships.find(m=>m.price===price);
+        if(plan){
+          assert.equal(body.get("success_url"),"https://suite.flowgeniq.io/suite?checkout=processing");
+          assert.equal(body.get("cancel_url"),"https://suite.flowgeniq.io/shop/review/plan-"+plan.plan_id);
+          assert.equal(body.has("line_items[0][price_data][unit_amount]"),false);
+        }
+        const amount=plan?.amount||Number(body.get("line_items[0][price_data][unit_amount]"));
+        const term=plan?"month":body.get("line_items[0][price_data][recurring][interval]");
         const session="cs_live_"+tag,sub="sub_"+tag;
         assert.equal(body.get("subscription_data[metadata][md_crm]"),id);
         assert.equal(body.get("mode"),"subscription");
@@ -40,7 +53,7 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
         assert.equal(options.headers["Idempotency-Key"],"md-crm:"+id);
         f.open++;
         f.last=id;
-        const o={id,session,sub,amount,term,start:seconds()-30,cycles:1,state:"pending"};
+        const o={id,session,sub,amount,term,price,start:seconds()-30,cycles:1,state:"pending"};
         f.segments.set(session,o);f.segments.set(id,o);f.segments.set(sub,o);
         return ok({id:session,client_reference_id:id,metadata:{md_crm:id},livemode:true,mode:"subscription",status:"open",
           amount_total:amount,currency:"usd",url:"https://checkout.stripe.com/c/pay/"+session+"#review"});
@@ -57,7 +70,7 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
         const invoice="in_"+o.cycles+key;
         return ok({id:key,metadata:{md_crm:o.id},customer:"cus_fixture",livemode:true,
           status:o.state==="refunded"?"active":o.state,current_period_start:o.start,current_period_end:o.start+(o.term==="year"?365:30)*86400,
-          items:{data:[{quantity:1,price:{unit_amount:o.amount,currency:"usd",recurring:{interval:o.term,interval_count:1}}}]},
+          items:{data:[{quantity:1,price:{id:o.price,unit_amount:o.amount,currency:"usd",recurring:{interval:o.term,interval_count:1}}}]},
           latest_invoice:{id:invoice,customer:"cus_fixture",subscription:o.sub,currency:"usd",status:"paid",livemode:true,
             amount_paid:o.wrong?1:o.amount,charge:{id:chargeId,amount:o.amount,paid:true,captured:true,currency:"usd",livemode:true,
               invoice,amount_refunded:o.state==="refunded"?o.amount:0}}});
@@ -81,6 +94,10 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
     if(path.startsWith("/v1/billing/plans/"))return ok(f.segments.get(path.split("/").at(-1)));
     if(path==="/v1/billing/subscriptions"){
       f.open++;
+      if(data.application_context.brand_name==="FlowGenIQ Suite"){
+        assert.equal(data.application_context.return_url,"https://suite.flowgeniq.io/suite?checkout=processing");
+        assert.match(data.application_context.cancel_url,/^https:\/\/suite\.flowgeniq\.io\/shop\/review\/plan-/);
+      }
       f.last=data.custom_id;
       const plan=f.segments.get(data.plan_id),cycle=plan.billing_cycles[0],sub="I-"+randomUUID().replaceAll("-","").toUpperCase().slice(0,15);
       const o={id:data.custom_id,sub,plan:plan.id,amount:Math.round(100*Number(cycle.pricing_scheme.fixed_price.value)),
@@ -144,6 +161,39 @@ test('Authenticate Suite and reconcile every CRM order, including a retry, payme
     if(provider==="stripe")assert.match(f.last,/^chk:/);
   }
   assert.equal(f.open,78);
+  assert.equal(memberships.length,3);
+  assert.deepEqual((await api("providers",{scope})).providers,[]);
+  const worker=createCrmGateway({env,cfg,store,fetcher});
+  f.noHook=true;
+  await worker.checkMonthly();
+  f.noHook=false;
+  assert.deepEqual((await api("providers",{scope})).providers,["paypal"]);
+  const nextWorker=createCrmGateway({env,cfg,store,fetcher});
+  await nextWorker.checkMonthly();
+  await nextWorker.checkMonthly();
+  assert.equal(f.open,80);
+  assert.deepEqual((await api("providers",{scope})).providers,["stripe","paypal"]);
+  for(const plan of memberships)for(const provider of ["stripe","paypal"]){
+    const id="crm:"+randomUUID(),data={id,provider,term:"monthly",offer:plan.offer,revision:pricing.revision};
+    assert.equal((await api("checkout",{...data,term:"annual"})).code,400);
+    assert.equal((await api("checkout",{...data,credits:10000})).code,400);
+    const opened=await api("checkout",data);
+    assert.equal(opened.code,200);
+    assert.equal(opened.credits,plan.credits);
+    assert.equal(opened.amount,plan.amount);
+    assert.equal(opened.plan_id,plan.plan_id);
+    assert.equal((await api("checkout",data)).checkout_url,opened.checkout_url);
+    const o=f.segments.get(id);
+    assert.equal(o.amount,plan.amount);
+    o.state="active";
+    const active=await api("status",{id});
+    assert.equal(active.status,"active");
+    assert.ok(active.receipt);
+    assert.equal((await api("status",{id})).receipt,active.receipt);
+    o.state="refunded";
+    assert.equal((await api("status",{id})).status,"review");
+  }
+  assert.equal(f.open,86);
 });
 test('usage payment requires verified cents and a captured receipt',async()=>{
  const id='crm:'+randomUUID(),invoice='e'.repeat(64),amount=525;

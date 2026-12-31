@@ -105,8 +105,10 @@ export function providerClient(cfg, fetcher = fetch) {
   }
 
   async function create(o) {
-    const back=returnOrigin+"/billing?crm=processing#crm-subscriptions";
-    const cancel=returnOrigin+"/billing?crm=cancelled#crm-subscriptions";
+    const suite=!!o.plan_id;
+    const host="https://suite.flowgeniq.io";
+    const back=suite?host+"/suite?checkout=processing":returnOrigin+"/billing?crm=processing#crm-subscriptions";
+    const cancel=suite?host+"/shop/review/plan-"+o.plan_id:returnOrigin+"/billing?crm=cancelled#crm-subscriptions";
     if (o.provider === "stripe") {
       const b = new URLSearchParams({
         mode:"subscription",client_reference_id:o.id,success_url:back,cancel_url:cancel,
@@ -117,6 +119,11 @@ export function providerClient(cfg, fetcher = fetch) {
         "line_items[0][price_data][product_data][name]":o.name,
         "metadata[md_crm]":o.id,"subscription_data[metadata][md_crm]":o.id
       });
+      if(suite){
+        for(const k of [...b.keys()])if(k.startsWith("line_items[0][price_data]"))b.delete(k);
+        b.set("line_items[0][price]",o.price);
+        b.set("expires_at",String((o.created||Math.floor(Date.now()/1000))+3600));
+      }
       const s=await card("checkout/sessions",b,"md-crm:"+o.id);
       check(s.client_reference_id===o.id && s.metadata?.md_crm===o.id && s.livemode===true &&
         s.mode==="subscription" && s.amount_total===o.amount && s.currency==="usd" && s.status==="open");
@@ -133,7 +140,7 @@ export function providerClient(cfg, fetcher = fetch) {
     check(is(/^P-[A-Z0-9]{20,30}$/,p.id));
     checkPlan(await paypal("/v1/billing/plans/"+p.id),{...o,plan:p.id,product:product.id});
     const sub=await paypal("/v1/billing/subscriptions",{
-      plan_id:p.id,custom_id:o.id,application_context:{brand_name:"FlowGenIQ CRM",shipping_preference:"NO_SHIPPING",
+      plan_id:p.id,custom_id:o.id,application_context:{brand_name:suite?"FlowGenIQ Suite":"FlowGenIQ CRM",shipping_preference:"NO_SHIPPING",
         user_action:"SUBSCRIBE_NOW",return_url:back,cancel_url:cancel}
     },token("sub-",o.id));
     check(sub.status==="APPROVAL_PENDING" && subscriptionId(sub.id) &&
@@ -157,7 +164,7 @@ export function providerClient(cfg, fetcher = fetch) {
     const item=sub.items?.data?.[0], price=item?.price, inv=sub.latest_invoice;
     const start=item?.current_period_start??sub.current_period_start, end=item?.current_period_end??sub.current_period_end;
     check(sub.items.data.length===1 && !sub.items.has_more && item.quantity===1 &&
-      price?.unit_amount===o.amount && price.currency==="usd" && price.recurring?.interval===interval(o) &&
+      (!o.plan_id || price?.id===o.price) && price?.unit_amount===o.amount && price.currency==="usd" && price.recurring?.interval===interval(o) &&
       price.recurring.interval_count===1 && inv?.id && inv.status==="paid" && inv.livemode===true &&
       inv.amount_paid===o.amount && inv.currency==="usd" && id(inv.subscription)===subId &&
       id(inv.customer)===id(sess.customer) && !inv.paid_out_of_band);
