@@ -3,6 +3,7 @@ import {randomUUID} from "node:crypto";
 import {signatures,suite,origin} from './signatures.mjs';
 import {createUsage,readUsage} from './settlement.mjs';
 import catalog from "./crmCatalog.json" with {type:"json"};
+import {scope,memberships,checkSuiteStripe} from "./suite.mjs";
 import { providerClient } from "./clients.mjs";
 
 const root="/api/crm-subscriptions/";
@@ -29,12 +30,17 @@ function quote(data) {
   requireValid(fields(data,"id,offer,provider,revision,term") && uuid.test(data.id) &&
     typeof data.id==="string" && data.revision===catalog.revision &&
     methods.includes(data.provider) && ["annual","monthly"].includes(data.term),400);
+  const plan=memberships.find(p=>p.offer===data.offer);
+  if(plan){
+    requireValid(data.term===plan.term,400);
+    return {...data,...base,...plan};
+  }
   const offer=catalog.offers.find(o=>o.id===data.offer);
   requireValid(offer && Number.isSafeInteger(offer[data.term]) && offer[data.term]>0,400);
   return {...data,...base,name:"FlowGenIQ CRM · "+(offer.route==="platform"?"Platform":"Standalone")+" · "+offer.name,
     amount:offer[data.term]};
 }
-const result=o=>({...base,id:o.id,invoice:o.invoice,offer:o.offer,term:o.term,amount:o.amount,provider:o.provider,...o.state});
+const result=o=>({...base,id:o.id,...(o.plan_id?{plan_id:o.plan_id,credits:o.credits,price:o.price}:{}),invoice:o.invoice,offer:o.offer,term:o.term,amount:o.amount,provider:o.provider,...o.state});
 
 // Strip only wrapping whitespace or a single matching quote pair. Never log a credential.
 function normalizeKey(value) {
@@ -73,6 +79,44 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
     }
     return ready;
   }
+  // Use the account-pinned recurring billing client already configured for both
+  // Suite Admin and MD. No fallback to a shop, device or Phonio credential.
+  const passed={stripe:"verified_expired",paypal:"verified_unapproved"};
+  const checkId=(provider,monthly)=>"crm-check:"+(monthly?scope:catalog.revision)+":"+provider;
+  let stripeCheck,expires=0;
+  async function suiteCapabilities(){
+    const current=await capabilities();
+    const checks={...current.checks};
+    if(current.providers.includes("stripe")){
+      if(!stripeCheck||expires<Date.now()){
+        expires=Date.now()+60000;
+        stripeCheck=checkSuiteStripe(client,origin).then(()=>"verified",err=>err.reason||"unverified");
+      }
+      checks.stripe=await stripeCheck;
+    }
+    const providers=[];
+    for(const p of current.providers){
+      if(checks[p]!=="verified")continue;
+      const ticket=await store.get(checkId(p,true));
+      if(ticket?.status===passed[p])providers.push(p);
+      else checks[p]=ticket?.status||"awaiting_check";
+    }
+    return {...base,scope,checks,providers,checkout:providers.length>0,plans:memberships};
+  }
+
+  // The private worker can run a single buyer-free check per method only after
+  // the owner verified this recurring service. A public read never starts one.
+  async function checkMonthly(){
+    if(!enabled)return;
+    const {checks}=await suiteCapabilities();
+    for(const p of methods){
+      if(checks[p]!=="awaiting_check")continue;
+      const prior=await store.get(checkId(p,false));
+      if(prior?.status!==passed[p])continue;
+      const result=await verifyCheckout(p,true);
+      console.info(JSON.stringify({event:"suite_checkout_check",provider:p,status:result.status}));
+    }
+  }
   async function reconcile(o) {
     requireValid(o.checkout && o.recipient===await client.verify(o.provider));
     const state=o.invoice?await readUsage(o,client):await client.read(o);
@@ -100,16 +144,16 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
 
   // A signed owner check creates an unassigned hosted session. The buyer URL is never returned,
   // stored or opened. No payment method or subscriber is supplied. One attempt per release.
-  async function verifyCheckout(provider) {
+  async function verifyCheckout(provider,monthly=false) {
     requireValid(methods.includes(provider),400);
     if(!(await capabilities()).providers.includes(provider))return {...base,provider,status:"unavailable"};
-    const id="crm-check:"+catalog.revision+":"+provider;
+    const id=checkId(provider,monthly);
     const ticket={id,reference:id,provider,mode:"verification",status:"checking",created:now()};
     const claimed=await store.claimCrmCheck(ticket);
     if(!claimed)return {...base,provider,status:(await store.get(id))?.status||"checking"};
     let status="review";
     try {
-      const order=quote({id:"crm:"+randomUUID(),offer:provider==="stripe"?"platform-essential":"standalone-essential",
+      const order=quote({id:"crm:"+randomUUID(),offer:monthly?"suite-monthly-growth":provider==="stripe"?"platform-essential":"standalone-essential",
         term:"monthly",provider,revision:catalog.revision});
       // A no-buyer probe has no customer order. Its expiry events must never trigger billing.
       order.id="chk:"+order.id.slice(4);
@@ -138,6 +182,7 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
       return verifyCheckout(data.provider);
     }
     if (action==="providers") {
+      if(fields(data,"scope")&&data.scope===scope)return suiteCapabilities();
       requireValid(fields(data,""),400);
       return capabilities();
     }
@@ -152,7 +197,8 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
     }
     requireValid(action==="checkout",404);
     const order=quote(data);
-    requireValid((await capabilities()).providers.includes(order.provider),503);
+    const available=order.plan_id?await suiteCapabilities():await capabilities();
+    requireValid(available.providers.includes(order.provider),503);
     const recipient=await client.verify(order.provider);
     const intent={...order,recipient};
     try {
@@ -199,6 +245,10 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
     try {
       const action=req.url.slice(root.length);
       if(req.method==="GET"&&action==="signing-key")return send(res,200,{key:signer.publicKey});
+      if(req.method==="GET"&&action==="suite-readiness"){
+        const {scope,checks,providers}=await suiteCapabilities();
+        return send(res,200,{scope,checks,providers});
+      }
       if(req.method==="GET"&&action==="readiness")return send(res,200,await capabilities());
       requireValid(["providers","checkout","status","verify-checkout"].includes(action),404);
       requireValid(req.method==="POST"&&!req.headers.origin&&req.headers["content-type"]?.split(";")[0]==="application/json",400);
@@ -215,5 +265,5 @@ export function createCrmGateway({env,cfg,store,fetcher=fetch}){
       return failure(res,error.http || (error instanceof SyntaxError?400:502));
     }
   }
-  return {handle,notify,capabilities};
+  return {handle,notify,capabilities,checkMonthly};
 }

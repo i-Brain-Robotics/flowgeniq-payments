@@ -34,6 +34,7 @@ export function createApp(env,catalog,options={}){
      for(const row of await store.crmDue()){
        try {await g.notify(row.provider,row.id)} catch {console.warn('CRM reconciliation deferred')}
      }
+     try{await g.checkMonthly()}catch{console.warn('Suite payment verification pending')}
    }catch{console.warn('CRM readiness pending')}finally{checking=false}
  }
  const qa = cfg.baseUrl==='https://phonio-md-check-1230.onrender.com' && cfg.mode==='test' &&
